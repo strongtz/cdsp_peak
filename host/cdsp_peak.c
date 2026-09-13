@@ -1226,7 +1226,9 @@ static int run_mem(const remote_handle64 *handles, const struct options *opt,
 {
    int repeats = 1;
    int err;
-   int workers = opt->mem_engine == MEM_ENGINE_AUTO ? 1 : opt->threads;
+   /* UDMA uses one descriptor engine, independently of the HVX worker count. */
+   int workers = opt->mem_engine == MEM_ENGINE_UDMA ||
+                 opt->mem_engine == MEM_ENGINE_AUTO ? 1 : opt->threads;
    int batch_target_ms = opt->min_ms < 20 ? opt->min_ms : 20;
    const size_t max_rpc_window = 31u * 1024u * 1024u;
    size_t work_bytes = bytes < max_rpc_window ? bytes : max_rpc_window;

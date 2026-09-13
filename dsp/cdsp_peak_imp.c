@@ -16,6 +16,7 @@
 
 #pragma weak qurt_pmu_enable
 #pragma weak qurt_pmu_set
+#pragma weak qurt_pmu_get
 #pragma weak qurt_pmu_get_pmucnt
 #pragma weak qurt_user_dma_dmsyncht
 
@@ -541,10 +542,10 @@ static inline uint32_t pmu_pack4(unsigned e0, unsigned e1,
 
 static int mem_pmu_start(int enabled)
 {
-#if CDSP_PEAK_ARCH == 81
+#if CDSP_PEAK_ARCH >= 73 && CDSP_PEAK_ARCH <= 81
    if (!enabled)
       return 0;
-   if (!qurt_pmu_enable || !qurt_pmu_set || !qurt_pmu_get_pmucnt)
+   if (!qurt_pmu_enable || !qurt_pmu_set || !qurt_pmu_get)
       return 0;
 
    qurt_pmu_enable(0);
@@ -561,9 +562,16 @@ static int mem_pmu_start(int enabled)
 static void mem_pmu_stop(int enabled, struct mem_pmu_counts *counts)
 {
    memset(counts, 0, sizeof(*counts));
-#if CDSP_PEAK_ARCH == 81
+#if CDSP_PEAK_ARCH >= 73 && CDSP_PEAK_ARCH <= 81
    if (enabled) {
-      (void)qurt_pmu_get_pmucnt(counts->count);
+      counts->count[0] = qurt_pmu_get(QURT_PMUCNT0);
+      counts->count[1] = qurt_pmu_get(QURT_PMUCNT1);
+      counts->count[2] = qurt_pmu_get(QURT_PMUCNT2);
+      counts->count[3] = qurt_pmu_get(QURT_PMUCNT3);
+      counts->count[4] = qurt_pmu_get(QURT_PMUCNT4);
+      counts->count[5] = qurt_pmu_get(QURT_PMUCNT5);
+      counts->count[6] = qurt_pmu_get(QURT_PMUCNT6);
+      counts->count[7] = qurt_pmu_get(QURT_PMUCNT7);
       qurt_pmu_enable(0);
    }
 #else
@@ -1027,7 +1035,7 @@ int cdsp_peak_get_mem_caps(remote_handle64 handle, int *max_workers,
    (void)handle;
    *max_workers = (int)((qurt_hvx_get_units() >> 8) & 0xffu);
    *udma_supported = udma_probe();
-   *pmu_supported = CDSP_PEAK_ARCH == 81;
+   *pmu_supported = CDSP_PEAK_ARCH >= 73 && CDSP_PEAK_ARCH <= 81;
    return AEE_SUCCESS;
 }
 
