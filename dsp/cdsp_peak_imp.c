@@ -875,6 +875,63 @@ static int udma_probe(void)
 #endif
 }
 
+static int acquire_udma_vtcm(compute_res_attr_t *attr,
+                             unsigned int *context,
+                             uint8_t **ptr, unsigned int *size)
+{
+   static const unsigned int fallback_sizes[] = {
+      8u * 1024u * 1024u, 4u * 1024u * 1024u,
+      2u * 1024u * 1024u, 1u * 1024u * 1024u
+   };
+   void *allocated = NULL;
+
+   *context = 0;
+   *ptr = NULL;
+   *size = 0;
+
+   /* The v2 API can return a smaller, multi-page allocation.  This matters on
+    * v68 targets which commonly expose two 4 MiB pages rather than one 8 MiB
+    * page. */
+   if (HAP_compute_res_attr_init(attr) == 0 &&
+       HAP_compute_res_attr_set_vtcm_param_v2(
+          attr, 8u * 1024u * 1024u, MEM_UDMA_MAX_LENGTH,
+          MEM_UDMA_MAX_LENGTH) == 0) {
+      *context = HAP_compute_res_acquire(attr, 100000);
+      if (*context &&
+          HAP_compute_res_attr_get_vtcm_ptr_v2(
+             attr, &allocated, size) == 0 && allocated &&
+          *size >= MEM_UDMA_MAX_LENGTH) {
+         *ptr = (uint8_t *)allocated;
+         return AEE_SUCCESS;
+      }
+      if (*context)
+         HAP_compute_res_release(*context);
+      *context = 0;
+   }
+
+   /* Older compute-resource implementations only support the v1 single-page
+    * request.  Try the largest usable page instead of assuming v81's 8 MiB. */
+   for (unsigned i = 0;
+        i < sizeof(fallback_sizes) / sizeof(fallback_sizes[0]); ++i) {
+      if (HAP_compute_res_attr_init(attr) != 0 ||
+          HAP_compute_res_attr_set_vtcm_param(
+             attr, fallback_sizes[i], 1) != 0)
+         continue;
+      *context = HAP_compute_res_acquire(attr, 100000);
+      if (!*context)
+         continue;
+      *ptr = (uint8_t *)HAP_compute_res_attr_get_vtcm_ptr(attr);
+      if (*ptr) {
+         *size = fallback_sizes[i];
+         return AEE_SUCCESS;
+      }
+      HAP_compute_res_release(*context);
+      *context = 0;
+   }
+
+   return AEE_ERESOURCENOTFOUND;
+}
+
 static int run_udma(int kind, const uint8_t *src, uint8_t *dst, int len,
                     int repeats, int flags, uint64_t *cycles,
                     uint64_t *dsp_us, uint64_t *checksum,
@@ -893,7 +950,7 @@ static int run_udma(int kind, const uint8_t *src, uint8_t *dst, int len,
    compute_res_attr_t vtcm_attr;
    unsigned int vtcm_context = 0;
    uint8_t *vtcm = NULL;
-   unsigned int vtcm_size = 8u * 1024u * 1024u;
+   unsigned int vtcm_size = 0;
    int status = AEE_SUCCESS;
 
    if (!udma_probe())
@@ -902,17 +959,10 @@ static int run_udma(int kind, const uint8_t *src, uint8_t *dst, int len,
       return AEE_EBADPARM;
 
    if (kind != MEM_KIND_COPY) {
-      if (HAP_compute_res_attr_init(&vtcm_attr) != 0 ||
-          HAP_compute_res_attr_set_vtcm_param(&vtcm_attr, vtcm_size, 1) != 0)
-         return AEE_ERESOURCENOTFOUND;
-      vtcm_context = HAP_compute_res_acquire(&vtcm_attr, 100000);
-      if (!vtcm_context)
-         return AEE_ERESOURCENOTFOUND;
-      vtcm = (uint8_t *)HAP_compute_res_attr_get_vtcm_ptr(&vtcm_attr);
-      if (!vtcm) {
-         HAP_compute_res_release(vtcm_context);
-         return AEE_ENOMEMORY;
-      }
+      status = acquire_udma_vtcm(&vtcm_attr, &vtcm_context,
+                                 &vtcm, &vtcm_size);
+      if (status != AEE_SUCCESS)
+         return status;
       if (kind == MEM_KIND_WRITE) {
          memset(vtcm, 0x5a, vtcm_size);
          qurt_mem_syncht();

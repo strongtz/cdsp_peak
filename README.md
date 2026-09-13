@@ -128,7 +128,7 @@ $env:HEXAGON_HTP_CERT_PASSWORD="optional-pfx-password"
 ```
 
 The signed build emits `cdsp_peak_skel.cat` beside `cdsp_peak.exe` and the
-`libcdsp_peak_skel_v2_v*.so` files. The v2 filename is intentional: it avoids
+`libcdsp_peak_skel_v3_v*.so` files. The v3 filename is intentional: it avoids
 reusing a persistent CDSP module that was previously opened with the 0.1 IDL.
 
 ### Memory bandwidth benchmark
@@ -154,14 +154,21 @@ long samples.
 Options include `--engine auto|hvx|udma`,
 `--cache auto|cached|uncached`, `--prefetch auto|none|l2`,
 `--nt auto|on|off`, `--pmu on|off`, `--offset-kib`, and `--autotune`.
-`auto` uses the PMU-validated UDMA path with uncached/bypass mappings when it
-is available; explicit `hvx` exposes the worker/L2FETCH tuning space.
+`auto` uses UDMA with uncached/bypass mappings when it is available; explicit
+`hvx` exposes the worker/L2FETCH tuning space. Directional UDMA tests request
+VTCM through the v2 compute-resource API and use the actual allocation size,
+with progressively smaller single-page requests as a compatibility fallback.
+This supports both v81's 8 MiB page and v68 systems with 4 MiB pages.
 
 Every write/copy timing includes completion synchronization. Output separates
 logical bandwidth from PMU-observed AXI read/write/total bandwidth and marks
 `pmu_verified=1` only when observed traffic agrees with the requested bytes.
 Long samples are accumulated from watchdog-safe DSP sub-batches; `dsp_ms` is
 the accumulated timed DSP duration and excludes FastRPC mapping overhead.
+The tested v68 Windows FastRPC user process cannot safely reconfigure the
+cluster-global AXI PMU events even though the v68 hardware has eight PMU
+counters. On that target `--pmu on` prints a warning and continues with logical
+bandwidth (`pmu_valid=0`); autotune remains usable but is not PMU-verified.
 
 Install the runnable files into one directory:
 

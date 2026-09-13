@@ -14,12 +14,12 @@ Drivers_Dir = 13
 1 = %DiskId%
 
 [SourceDisksFiles]
-libcdsp_peak_skel_v2_v68.so = 1
-libcdsp_peak_skel_v2_v69.so = 1
-libcdsp_peak_skel_v2_v73.so = 1
-libcdsp_peak_skel_v2_v75.so = 1
-libcdsp_peak_skel_v2_v79.so = 1
-libcdsp_peak_skel_v2_v81.so = 1
+libcdsp_peak_skel_v3_v68.so = 1
+libcdsp_peak_skel_v3_v69.so = 1
+libcdsp_peak_skel_v3_v73.so = 1
+libcdsp_peak_skel_v3_v75.so = 1
+libcdsp_peak_skel_v3_v79.so = 1
+libcdsp_peak_skel_v3_v81.so = 1
 
 [ControlFlags]
 ExcludeFromSelect = *
@@ -28,12 +28,12 @@ ExcludeFromSelect = *
 CopyFiles=Drivers_Dir
 
 [Drivers_Dir]
-libcdsp_peak_skel_v2_v68.so,,,0x10 ;COPYFLG_NO_OVERWRITE
-libcdsp_peak_skel_v2_v69.so,,,0x10 ;COPYFLG_NO_OVERWRITE
-libcdsp_peak_skel_v2_v73.so,,,0x10 ;COPYFLG_NO_OVERWRITE
-libcdsp_peak_skel_v2_v75.so,,,0x10 ;COPYFLG_NO_OVERWRITE
-libcdsp_peak_skel_v2_v79.so,,,0x10 ;COPYFLG_NO_OVERWRITE
-libcdsp_peak_skel_v2_v81.so,,,0x10 ;COPYFLG_NO_OVERWRITE
+libcdsp_peak_skel_v3_v68.so,,,0x10 ;COPYFLG_NO_OVERWRITE
+libcdsp_peak_skel_v3_v69.so,,,0x10 ;COPYFLG_NO_OVERWRITE
+libcdsp_peak_skel_v3_v73.so,,,0x10 ;COPYFLG_NO_OVERWRITE
+libcdsp_peak_skel_v3_v75.so,,,0x10 ;COPYFLG_NO_OVERWRITE
+libcdsp_peak_skel_v3_v79.so,,,0x10 ;COPYFLG_NO_OVERWRITE
+libcdsp_peak_skel_v3_v81.so,,,0x10 ;COPYFLG_NO_OVERWRITE
 
 [Strings]
 CDSPPEAK = "cdsp_peak"

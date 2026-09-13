@@ -75,7 +75,7 @@
 #define MEM_FLAG_DMA_BYPASS 0x8
 
 #define CDSP_PEAK_SKEL_URI_FORMAT \
-   "file:///libcdsp_peak_skel_v2_%s.so?cdsp_peak_skel_handle_invoke" \
+   "file:///libcdsp_peak_skel_v3_%s.so?cdsp_peak_skel_handle_invoke" \
    "&_modver=1.0&_idlver=0.2.0"
 
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
@@ -416,12 +416,12 @@ static int executable_dir(char *dir, size_t dir_size)
 static bool executable_dir_has_skel(const char *dir)
 {
    static const char *skel_names[] = {
-      "libcdsp_peak_skel_v2_v68.so",
-      "libcdsp_peak_skel_v2_v69.so",
-      "libcdsp_peak_skel_v2_v73.so",
-      "libcdsp_peak_skel_v2_v75.so",
-      "libcdsp_peak_skel_v2_v79.so",
-      "libcdsp_peak_skel_v2_v81.so",
+      "libcdsp_peak_skel_v3_v68.so",
+      "libcdsp_peak_skel_v3_v69.so",
+      "libcdsp_peak_skel_v3_v73.so",
+      "libcdsp_peak_skel_v3_v75.so",
+      "libcdsp_peak_skel_v3_v79.so",
+      "libcdsp_peak_skel_v3_v81.so",
    };
    char path[PATH_MAX];
    size_t i;
@@ -1648,6 +1648,12 @@ int main(int argc, char **argv)
       fprintf(stderr, "UDMA is not available in this DSP process domain\n");
       err = AEE_ENOSUCH;
       goto out;
+   }
+   if (need_mem && opt.mem_pmu && !pmu_supported) {
+      fprintf(stderr, "warning: AXI PMU byte counters are unavailable on v%d"
+              " in this DSP process; continuing with logical bandwidth\n",
+              arch);
+      opt.mem_pmu = 0;
    }
 
    (void)query_dsp_capability(opt.domain, VTCM_PAGE, &vtcm_page);

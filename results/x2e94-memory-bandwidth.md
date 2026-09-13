@@ -30,7 +30,7 @@ Official references:
 - IDL 0.2.0 adds v2 read/write/copy calls with worker, engine, tuning, DSP-time,
   checksum and PMU byte results. Legacy methods remain and route to one-worker
   corrected implementations.
-- A new `libcdsp_peak_skel_v2_v*.so` module name prevents a persistent Windows
+- A versioned `libcdsp_peak_skel_v3_v*.so` module name prevents a persistent Windows
   CDSP process from reusing the old 0.1 method table.
 - HVX hot loops are handwritten assembly. Read rotates v0-v7 without arithmetic
   or vector stack spills. Copy pipelines a load with the preceding store in the
