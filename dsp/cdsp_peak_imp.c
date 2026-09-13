@@ -5,10 +5,19 @@
 #include <string.h>
 
 #include <hexagon_types.h>
+#include <hexagon_protos.h>
 #include <hvx_hexagon_protos.h>
+#include <HAP_perf.h>
+#include <HAP_compute_res.h>
+#include <qurt.h>
 
 #include "AEEStdErr.h"
 #include "cdsp_peak.h"
+
+#pragma weak qurt_pmu_enable
+#pragma weak qurt_pmu_set
+#pragma weak qurt_pmu_get_pmucnt
+#pragma weak qurt_user_dma_dmsyncht
 
 #ifndef CDSP_PEAK_ARCH
 #error "CDSP_PEAK_ARCH must be defined by the DSP build flags"
@@ -476,59 +485,613 @@ int cdsp_peak_bench_compute(remote_handle64 handle, int kernel, int iterations,
    return AEE_SUCCESS;
 }
 
+#define MEM_KIND_READ 0
+#define MEM_KIND_WRITE 1
+#define MEM_KIND_COPY 2
+#define MEM_ENGINE_AUTO 0
+#define MEM_ENGINE_HVX 1
+#define MEM_ENGINE_UDMA 2
+#define MEM_FLAG_NONTEMPORAL 0x1
+#define MEM_FLAG_L2FETCH 0x2
+#define MEM_FLAG_PMU 0x4
+#define MEM_FLAG_DMA_BYPASS 0x8
+#define MEM_MAX_WORKERS 12
+#define MEM_CHUNK_BYTES 1024
+#define MEM_UDMA_MAX_DESCRIPTORS 8192
+#define MEM_UDMA_MAX_LENGTH 0x100000
+
+static hexagon_udma_descriptor_type0_t
+   g_udma_desc[MEM_UDMA_MAX_DESCRIPTORS] __attribute__((aligned(128)));
+
+struct mem_pmu_counts {
+   uint32_t count[8];
+};
+
+struct mem_run;
+
+struct mem_job {
+   struct mem_run *run;
+   const uint8_t *src;
+   uint8_t *dst;
+   int len;
+   uint64_t end_cycles;
+   uint64_t end_us;
+   uint64_t checksum;
+   int hvx_status;
+};
+
+struct mem_run {
+   volatile unsigned ready;
+   volatile unsigned go;
+   volatile unsigned done;
+   volatile unsigned verify;
+   int kind;
+   int repeats;
+   int flags;
+   int prefetch_bytes;
+   int prefetch_distance;
+};
+
+static inline uint32_t pmu_pack4(unsigned e0, unsigned e1,
+                                 unsigned e2, unsigned e3)
+{
+   return (uint32_t)e0 | ((uint32_t)e1 << 8) |
+          ((uint32_t)e2 << 16) | ((uint32_t)e3 << 24);
+}
+
+static int mem_pmu_start(int enabled)
+{
+#if CDSP_PEAK_ARCH == 81
+   if (!enabled)
+      return 0;
+   if (!qurt_pmu_enable || !qurt_pmu_set || !qurt_pmu_get_pmucnt)
+      return 0;
+
+   qurt_pmu_enable(0);
+   qurt_pmu_set(QURT_PMUEVTCFG, pmu_pack4(0x3f, 0x41, 0xcd, 0xce));
+   qurt_pmu_set(QURT_PMUEVTCFG1, pmu_pack4(0x43, 0x46, 0x55, 0xcf));
+   qurt_pmu_enable(1);
+   return 1;
+#else
+   (void)enabled;
+   return 0;
+#endif
+}
+
+static void mem_pmu_stop(int enabled, struct mem_pmu_counts *counts)
+{
+   memset(counts, 0, sizeof(*counts));
+#if CDSP_PEAK_ARCH == 81
+   if (enabled) {
+      (void)qurt_pmu_get_pmucnt(counts->count);
+      qurt_pmu_enable(0);
+   }
+#else
+   (void)enabled;
+#endif
+}
+
+static uint64_t mem_pmu_read_bytes(const struct mem_pmu_counts *counts)
+{
+   return (uint64_t)counts->count[0] * 128u +
+          (uint64_t)counts->count[1] * 32u +
+          (uint64_t)counts->count[2] * 256u +
+          (uint64_t)counts->count[3] * 64u;
+}
+
+static uint64_t mem_pmu_write_bytes(const struct mem_pmu_counts *counts)
+{
+   return (uint64_t)counts->count[4] * 32u +
+          (uint64_t)counts->count[5] * 128u +
+          (uint64_t)counts->count[6] * 256u +
+          (uint64_t)counts->count[7] * 64u;
+}
+
+static inline void maybe_l2fetch(const uint8_t *ptr, int remaining,
+                                 int bytes, int distance)
+{
+   int width = 128;
+   int height;
+   uint32_t config;
+   const uint8_t *target;
+
+   if (bytes < 128 || bytes > 8192 || remaining <= distance * bytes)
+      return;
+   height = bytes / width;
+   if (height <= 0 || height > 255)
+      return;
+   target = ptr + distance * bytes;
+   config = ((uint32_t)width << 16) | ((uint32_t)width << 8) |
+            (uint32_t)height;
+   Q6_l2fetch_AR((void *)target, (int)config);
+}
+
+static inline void hvx_read_1k(const uint8_t **cursor, int nt)
+{
+   const uint8_t *p = *cursor;
+
+   if (nt) {
+      __asm__ volatile(
+         "v0 = vmem(%0++#1):nt\n\t"
+         "v1 = vmem(%0++#1):nt\n\t"
+         "v2 = vmem(%0++#1):nt\n\t"
+         "v3 = vmem(%0++#1):nt\n\t"
+         "v4 = vmem(%0++#1):nt\n\t"
+         "v5 = vmem(%0++#1):nt\n\t"
+         "v6 = vmem(%0++#1):nt\n\t"
+         "v7 = vmem(%0++#1):nt\n\t"
+         : "+r"(p) : : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "memory");
+   } else {
+      __asm__ volatile(
+         "v0 = vmem(%0++#1)\n\t"
+         "v1 = vmem(%0++#1)\n\t"
+         "v2 = vmem(%0++#1)\n\t"
+         "v3 = vmem(%0++#1)\n\t"
+         "v4 = vmem(%0++#1)\n\t"
+         "v5 = vmem(%0++#1)\n\t"
+         "v6 = vmem(%0++#1)\n\t"
+         "v7 = vmem(%0++#1)\n\t"
+         : "+r"(p) : : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "memory");
+   }
+   *cursor = p;
+}
+
+static inline void hvx_write_1k(uint8_t **cursor, HVX_Vector value, int nt)
+{
+   uint8_t *p = *cursor;
+
+   if (nt) {
+      __asm__ volatile(
+         "vmem(%0++#1):nt = %1\n\t"
+         "vmem(%0++#1):nt = %1\n\t"
+         "vmem(%0++#1):nt = %1\n\t"
+         "vmem(%0++#1):nt = %1\n\t"
+         "vmem(%0++#1):nt = %1\n\t"
+         "vmem(%0++#1):nt = %1\n\t"
+         "vmem(%0++#1):nt = %1\n\t"
+         "vmem(%0++#1):nt = %1\n\t"
+         : "+r"(p) : "v"(value) : "memory");
+   } else {
+      __asm__ volatile(
+         "vmem(%0++#1) = %1\n\t"
+         "vmem(%0++#1) = %1\n\t"
+         "vmem(%0++#1) = %1\n\t"
+         "vmem(%0++#1) = %1\n\t"
+         "vmem(%0++#1) = %1\n\t"
+         "vmem(%0++#1) = %1\n\t"
+         "vmem(%0++#1) = %1\n\t"
+         "vmem(%0++#1) = %1\n\t"
+         : "+r"(p) : "v"(value) : "memory");
+   }
+   *cursor = p;
+}
+
+static inline void hvx_copy_1k(const uint8_t **src_cursor,
+                               uint8_t **dst_cursor, int nt)
+{
+   const uint8_t *s = *src_cursor;
+   uint8_t *d = *dst_cursor;
+
+   if (nt) {
+      __asm__ volatile(
+         "v0 = vmem(%0++#1):nt\n\t"
+         "{ vmem(%1++#1):nt = v0; v1 = vmem(%0++#1):nt }\n\t"
+         "{ vmem(%1++#1):nt = v1; v2 = vmem(%0++#1):nt }\n\t"
+         "{ vmem(%1++#1):nt = v2; v3 = vmem(%0++#1):nt }\n\t"
+         "{ vmem(%1++#1):nt = v3; v4 = vmem(%0++#1):nt }\n\t"
+         "{ vmem(%1++#1):nt = v4; v5 = vmem(%0++#1):nt }\n\t"
+         "{ vmem(%1++#1):nt = v5; v6 = vmem(%0++#1):nt }\n\t"
+         "{ vmem(%1++#1):nt = v6; v7 = vmem(%0++#1):nt }\n\t"
+         "vmem(%1++#1):nt = v7\n\t"
+         : "+r"(s), "+r"(d) : : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "memory");
+   } else {
+      __asm__ volatile(
+         "v0 = vmem(%0++#1)\n\t"
+         "{ vmem(%1++#1) = v0; v1 = vmem(%0++#1) }\n\t"
+         "{ vmem(%1++#1) = v1; v2 = vmem(%0++#1) }\n\t"
+         "{ vmem(%1++#1) = v2; v3 = vmem(%0++#1) }\n\t"
+         "{ vmem(%1++#1) = v3; v4 = vmem(%0++#1) }\n\t"
+         "{ vmem(%1++#1) = v4; v5 = vmem(%0++#1) }\n\t"
+         "{ vmem(%1++#1) = v5; v6 = vmem(%0++#1) }\n\t"
+         "{ vmem(%1++#1) = v6; v7 = vmem(%0++#1) }\n\t"
+         "vmem(%1++#1) = v7\n\t"
+         : "+r"(s), "+r"(d) : : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "memory");
+   }
+   *src_cursor = s;
+   *dst_cursor = d;
+}
+
+static void run_hvx_range(struct mem_job *job)
+{
+   const int nt = (job->run->flags & MEM_FLAG_NONTEMPORAL) != 0;
+   const int do_prefetch = (job->run->flags & MEM_FLAG_L2FETCH) != 0;
+   HVX_Vector value = splat_u32(0x5a5a5a5au);
+
+   for (int r = 0; r < job->run->repeats; ++r) {
+      const uint8_t *src = job->src;
+      uint8_t *dst = job->dst;
+      int remaining = job->len;
+
+      while (remaining >= MEM_CHUNK_BYTES) {
+         if (do_prefetch && job->run->kind != MEM_KIND_WRITE &&
+             ((job->len - remaining) % job->run->prefetch_bytes) == 0)
+            maybe_l2fetch(src, remaining, job->run->prefetch_bytes,
+                          job->run->prefetch_distance);
+         if (job->run->kind == MEM_KIND_READ)
+            hvx_read_1k(&src, nt);
+         else if (job->run->kind == MEM_KIND_WRITE)
+            hvx_write_1k(&dst, value, nt);
+         else
+            hvx_copy_1k(&src, &dst, nt);
+         remaining -= MEM_CHUNK_BYTES;
+      }
+
+      while (remaining >= (int)sizeof(HVX_Vector)) {
+         if (job->run->kind == MEM_KIND_READ) {
+            volatile HVX_Vector tail = *(const HVX_Vector *)src;
+            __asm__ volatile("" : : "v"(tail) : "memory");
+            src += sizeof(HVX_Vector);
+         } else if (job->run->kind == MEM_KIND_WRITE) {
+            *(HVX_Vector *)dst = value;
+            dst += sizeof(HVX_Vector);
+         } else {
+            *(HVX_Vector *)dst = *(const HVX_Vector *)src;
+            src += sizeof(HVX_Vector);
+            dst += sizeof(HVX_Vector);
+         }
+         remaining -= sizeof(HVX_Vector);
+      }
+   }
+}
+
+static uint8_t g_mem_stacks[MEM_MAX_WORKERS][4096]
+   __attribute__((aligned(128)));
+
+static void mem_worker(void *opaque)
+{
+   struct mem_job *job = (struct mem_job *)opaque;
+
+   job->hvx_status = qurt_hvx_lock(QURT_HVX_MODE_128B);
+   __sync_add_and_fetch(&job->run->ready, 1);
+   while (!job->run->go)
+      __asm__ volatile("" ::: "memory");
+
+   if (job->hvx_status == QURT_EOK) {
+      run_hvx_range(job);
+      qurt_mem_syncht();
+   }
+   job->end_cycles = read_cycles();
+   job->end_us = HAP_perf_get_time_us();
+   __sync_add_and_fetch(&job->run->done, 1);
+   while (!job->run->verify)
+      __asm__ volatile("" ::: "memory");
+   if (job->hvx_status == QURT_EOK) {
+      job->checksum = checksum_bytes(job->run->kind == MEM_KIND_READ ?
+                                     job->src : job->dst, job->len);
+      (void)qurt_hvx_unlock();
+   }
+   qurt_thread_exit(QURT_EOK);
+}
+
+static int run_hvx_parallel(int kind, const uint8_t *src, uint8_t *dst,
+                            int len, int repeats, int workers, int flags,
+                            int prefetch_bytes, int prefetch_distance,
+                            uint64_t *cycles, uint64_t *dsp_us,
+                            uint64_t *checksum, uint64_t *axi_read_bytes,
+                            uint64_t *axi_write_bytes, int *pmu_valid)
+{
+   struct mem_run run = {0};
+   struct mem_job args[MEM_MAX_WORKERS];
+   qurt_thread_t tids[MEM_MAX_WORKERS];
+   int thread_status[MEM_MAX_WORKERS];
+   struct mem_pmu_counts pmu;
+   int pmu_on;
+   int part;
+   uint64_t start_cycles;
+   uint64_t start_us;
+   uint64_t last_cycles;
+   uint64_t last_us;
+
+   unsigned available = (qurt_hvx_get_units() >> 8) & 0xffu;
+   if (workers < 1 || workers > MEM_MAX_WORKERS || workers > (int)available)
+      return AEE_EBADPARM;
+
+   part = (len / workers) & -128;
+   if (part < 128)
+      return AEE_EBADPARM;
+
+   memset(args, 0, sizeof(args));
+   run.kind = kind;
+   run.repeats = repeats;
+   run.flags = flags;
+   run.prefetch_bytes = prefetch_bytes > 0 ? prefetch_bytes : 8192;
+   run.prefetch_distance = prefetch_distance > 0 ? prefetch_distance : 2;
+   pmu_on = 0;
+   for (int i = 0; i < workers; ++i) {
+      qurt_thread_attr_t attr;
+      int offset = i * part;
+      int job_len = i == workers - 1 ? len - offset : part;
+
+      job_len &= -128;
+      args[i].run = &run;
+      args[i].src = src ? src + offset : NULL;
+      args[i].dst = dst ? dst + offset : NULL;
+      args[i].len = job_len;
+      qurt_thread_attr_init(&attr);
+      qurt_thread_attr_set_stack_addr(&attr, g_mem_stacks[i]);
+      qurt_thread_attr_set_stack_size(&attr, 4096);
+      qurt_thread_attr_set_priority(&attr, QURT_THREAD_ATTR_PRIORITY_DEFAULT / 2);
+      qurt_thread_attr_set_name(&attr, "cdsp-mem");
+      if (qurt_thread_create(&tids[i], &attr, mem_worker, &args[i]) != QURT_EOK) {
+         run.go = 1;
+         for (int j = 0; j < i; ++j)
+            (void)qurt_thread_join(tids[j], &thread_status[j]);
+         mem_pmu_stop(pmu_on, &pmu);
+         return AEE_EQURTTHREADCREATE;
+      }
+   }
+
+   while (run.ready != (unsigned)workers)
+      __asm__ volatile("" ::: "memory");
+   pmu_on = mem_pmu_start((flags & MEM_FLAG_PMU) != 0);
+   start_cycles = read_cycles();
+   start_us = HAP_perf_get_time_us();
+   __sync_synchronize();
+   run.go = 1;
+   while (run.done != (unsigned)workers)
+      __asm__ volatile("" ::: "memory");
+   mem_pmu_stop(pmu_on, &pmu);
+   run.verify = 1;
+   for (int i = 0; i < workers; ++i)
+      (void)qurt_thread_join(tids[i], &thread_status[i]);
+
+   last_cycles = args[0].end_cycles;
+   last_us = args[0].end_us;
+   *checksum = 0xcbf29ce484222325ULL;
+   for (int i = 0; i < workers; ++i) {
+      if (args[i].hvx_status != QURT_EOK)
+         return AEE_ERESOURCENOTFOUND;
+      if (args[i].end_cycles > last_cycles)
+         last_cycles = args[i].end_cycles;
+      if (args[i].end_us > last_us)
+         last_us = args[i].end_us;
+      *checksum ^= args[i].checksum + (uint64_t)i * 0x9e3779b97f4a7c15ULL;
+   }
+
+   *cycles = elapsed_cycles(start_cycles, last_cycles);
+   *dsp_us = last_us - start_us;
+   *axi_read_bytes = mem_pmu_read_bytes(&pmu);
+   *axi_write_bytes = mem_pmu_write_bytes(&pmu);
+   *pmu_valid = pmu_on;
+   return AEE_SUCCESS;
+}
+
+static int udma_probe(void)
+{
+#if CDSP_PEAK_ARCH >= 68
+   return qurt_user_dma_dmsyncht && qurt_user_dma_dmsyncht() == QURT_EOK;
+#else
+   return 0;
+#endif
+}
+
+static int run_udma(int kind, const uint8_t *src, uint8_t *dst, int len,
+                    int repeats, int flags, uint64_t *cycles,
+                    uint64_t *dsp_us, uint64_t *checksum,
+                    uint64_t *axi_read_bytes, uint64_t *axi_write_bytes,
+                    int *pmu_valid)
+{
+   struct mem_pmu_counts pmu;
+   int chunks = (len + MEM_UDMA_MAX_LENGTH - 1) / MEM_UDMA_MAX_LENGTH;
+   int count = chunks * repeats;
+   int bypass = (flags & MEM_FLAG_DMA_BYPASS) != 0;
+   uint64_t start_cycles;
+   uint64_t start_us;
+   uint64_t end_cycles;
+   uint64_t end_us;
+   int pmu_on;
+   compute_res_attr_t vtcm_attr;
+   unsigned int vtcm_context = 0;
+   uint8_t *vtcm = NULL;
+   unsigned int vtcm_size = 8u * 1024u * 1024u;
+   int status = AEE_SUCCESS;
+
+   if (!udma_probe())
+      return AEE_ENOSUCH;
+   if (count < 1 || count > MEM_UDMA_MAX_DESCRIPTORS)
+      return AEE_EBADPARM;
+
+   if (kind != MEM_KIND_COPY) {
+      if (HAP_compute_res_attr_init(&vtcm_attr) != 0 ||
+          HAP_compute_res_attr_set_vtcm_param(&vtcm_attr, vtcm_size, 1) != 0)
+         return AEE_ERESOURCENOTFOUND;
+      vtcm_context = HAP_compute_res_acquire(&vtcm_attr, 100000);
+      if (!vtcm_context)
+         return AEE_ERESOURCENOTFOUND;
+      vtcm = (uint8_t *)HAP_compute_res_attr_get_vtcm_ptr(&vtcm_attr);
+      if (!vtcm) {
+         HAP_compute_res_release(vtcm_context);
+         return AEE_ENOMEMORY;
+      }
+      if (kind == MEM_KIND_WRITE) {
+         memset(vtcm, 0x5a, vtcm_size);
+         qurt_mem_syncht();
+      }
+   }
+
+   memset(g_udma_desc, 0, sizeof(g_udma_desc));
+   for (int r = 0, i = 0; r < repeats; ++r) {
+      int remaining = len;
+      int offset = 0;
+      for (int c = 0; c < chunks; ++c, ++i) {
+         int chunk = remaining > MEM_UDMA_MAX_LENGTH ?
+                     MEM_UDMA_MAX_LENGTH : remaining;
+         chunk &= -128;
+         g_udma_desc[i].next = i + 1 < count ? &g_udma_desc[i + 1] : NULL;
+         g_udma_desc[i].length = (unsigned)chunk;
+         g_udma_desc[i].desctype = HEXAGON_UDMA_DESC_DESCTYPE_TYPE0;
+         g_udma_desc[i].dstcomp = HEXAGON_UDMA_DESC_COMP_NONE;
+         g_udma_desc[i].srccomp = HEXAGON_UDMA_DESC_COMP_NONE;
+         g_udma_desc[i].dstbypass = kind == MEM_KIND_READ ? 0 : bypass;
+         g_udma_desc[i].srcbypass = kind == MEM_KIND_WRITE ? 0 : bypass;
+         g_udma_desc[i].order = HEXAGON_UDMA_DESC_ORDER_ORDER;
+         g_udma_desc[i].dstate = HEXAGON_UDMA_DESC_DSTATE_INCOMPLETE;
+         g_udma_desc[i].src = kind == MEM_KIND_WRITE ?
+                              (void *)(vtcm + (offset % vtcm_size)) :
+                              (void *)(src + offset);
+         g_udma_desc[i].dst = kind == MEM_KIND_READ ?
+                              vtcm + (offset % vtcm_size) : dst + offset;
+         offset += chunk;
+         remaining -= chunk;
+      }
+   }
+
+   pmu_on = mem_pmu_start((flags & MEM_FLAG_PMU) != 0);
+   start_cycles = read_cycles();
+   start_us = HAP_perf_get_time_us();
+   (void)qurt_mem_cache_clean((qurt_addr_t)g_udma_desc,
+                              count * sizeof(g_udma_desc[0]),
+                              QURT_MEM_CACHE_FLUSH, QURT_MEM_DCACHE);
+   Q6_dmstart_A(&g_udma_desc[0]);
+   if (Q6_R_dmwait() == HEXAGON_UDMA_DM0_STATUS_ERROR ||
+       qurt_user_dma_dmsyncht() != QURT_EOK)
+      status = AEE_EFAILED;
+   end_cycles = read_cycles();
+   end_us = HAP_perf_get_time_us();
+   mem_pmu_stop(pmu_on, &pmu);
+
+   *cycles = elapsed_cycles(start_cycles, end_cycles);
+   *dsp_us = end_us - start_us;
+   *checksum = checksum_bytes(kind == MEM_KIND_READ ? src : dst, len);
+   *axi_read_bytes = mem_pmu_read_bytes(&pmu);
+   *axi_write_bytes = mem_pmu_write_bytes(&pmu);
+   *pmu_valid = pmu_on;
+   if (vtcm_context)
+      HAP_compute_res_release(vtcm_context);
+   return status;
+}
+
+int cdsp_peak_get_mem_caps(remote_handle64 handle, int *max_workers,
+                           int *udma_supported, int *pmu_supported)
+{
+   (void)handle;
+   *max_workers = (int)((qurt_hvx_get_units() >> 8) & 0xffu);
+   *udma_supported = udma_probe();
+   *pmu_supported = CDSP_PEAK_ARCH == 81;
+   return AEE_SUCCESS;
+}
+
+static int bench_mem_v2(int kind, const uint8_t *src, int srcLen,
+                        uint8_t *dst, int dstLen, int repeats, int workers,
+                        int engine, int flags, int prefetch_bytes,
+                        int prefetch_distance, uint64_t *cycles,
+                        uint64_t *dsp_us, uint64_t *checksum,
+                        uint64_t *axi_read_bytes, uint64_t *axi_write_bytes,
+                        int *pmu_valid, int *engine_used)
+{
+   int len = kind == MEM_KIND_READ ? srcLen : dstLen;
+
+   if (kind == MEM_KIND_COPY && srcLen < len)
+      len = srcLen;
+   len &= -128;
+   if (len <= 0 || repeats <= 0 || workers <= 0 ||
+       (kind != MEM_KIND_WRITE && !src) ||
+       (kind != MEM_KIND_READ && !dst))
+      return AEE_EBADPARM;
+
+   if (engine == MEM_ENGINE_UDMA) {
+      if (workers != 1)
+         return AEE_EBADPARM;
+      *engine_used = MEM_ENGINE_UDMA;
+      return run_udma(kind, src, dst, len, repeats, flags, cycles, dsp_us,
+                      checksum, axi_read_bytes, axi_write_bytes, pmu_valid);
+   }
+   if (engine == MEM_ENGINE_AUTO && workers == 1 && udma_probe()) {
+      *engine_used = MEM_ENGINE_UDMA;
+      return run_udma(kind, src, dst, len, repeats, flags, cycles, dsp_us,
+                      checksum, axi_read_bytes, axi_write_bytes, pmu_valid);
+   }
+   if (engine != MEM_ENGINE_AUTO && engine != MEM_ENGINE_HVX)
+      return AEE_EBADPARM;
+
+   *engine_used = MEM_ENGINE_HVX;
+   return run_hvx_parallel(kind, src, dst, len, repeats, workers, flags,
+                           prefetch_bytes, prefetch_distance, cycles, dsp_us,
+                           checksum, axi_read_bytes, axi_write_bytes,
+                           pmu_valid);
+}
+
+int cdsp_peak_bench_mem_read_v2(remote_handle64 handle, const uint8_t *src,
+                                int srcLen, int repeats, int workers,
+                                int engine, int flags, int prefetch_bytes,
+                                int prefetch_distance, uint64_t *cycles,
+                                uint64_t *dsp_us, uint64_t *checksum,
+                                uint64_t *axi_read_bytes,
+                                uint64_t *axi_write_bytes, int *pmu_valid,
+                                int *engine_used)
+{
+   (void)handle;
+   return bench_mem_v2(MEM_KIND_READ, src, srcLen, NULL, 0, repeats, workers,
+                       engine, flags, prefetch_bytes, prefetch_distance,
+                       cycles, dsp_us, checksum, axi_read_bytes,
+                       axi_write_bytes, pmu_valid, engine_used);
+}
+
+int cdsp_peak_bench_mem_write_v2(remote_handle64 handle, uint8_t *dst,
+                                 int dstLen, int repeats, int workers,
+                                 int engine, int flags, uint64_t *cycles,
+                                 uint64_t *dsp_us, uint64_t *checksum,
+                                 uint64_t *axi_read_bytes,
+                                 uint64_t *axi_write_bytes, int *pmu_valid,
+                                 int *engine_used)
+{
+   (void)handle;
+   return bench_mem_v2(MEM_KIND_WRITE, NULL, 0, dst, dstLen, repeats, workers,
+                       engine, flags, 0, 0, cycles, dsp_us, checksum,
+                       axi_read_bytes, axi_write_bytes, pmu_valid,
+                       engine_used);
+}
+
+int cdsp_peak_bench_mem_copy_v2(remote_handle64 handle, const uint8_t *src,
+                                int srcLen, uint8_t *dst, int dstLen,
+                                int repeats, int workers, int engine,
+                                int flags, int prefetch_bytes,
+                                int prefetch_distance, uint64_t *cycles,
+                                uint64_t *dsp_us, uint64_t *checksum,
+                                uint64_t *axi_read_bytes,
+                                uint64_t *axi_write_bytes, int *pmu_valid,
+                                int *engine_used)
+{
+   (void)handle;
+   return bench_mem_v2(MEM_KIND_COPY, src, srcLen, dst, dstLen, repeats,
+                       workers, engine, flags, prefetch_bytes,
+                       prefetch_distance, cycles, dsp_us, checksum,
+                       axi_read_bytes, axi_write_bytes, pmu_valid,
+                       engine_used);
+}
+
 int cdsp_peak_bench_mem_read(remote_handle64 handle, const uint8_t *src,
                              int srcLen, int repeats, uint64_t *cycles,
                              uint64_t *checksum)
 {
-   const int nvec = srcLen / (int)sizeof(HVX_Vector);
-   const HVX_Vector *vectors = (const HVX_Vector *)src;
-   HVX_Vector acc = Q6_V_vzero();
-
-   (void)handle;
-   if (!src || srcLen <= 0 || repeats <= 0 || nvec <= 0)
-      return AEE_EBADPARM;
-
-   __asm__ volatile("" ::: "memory");
-   uint64_t start = read_cycles();
-   for (int r = 0; r < repeats; ++r) {
-      for (int i = 0; i < nvec; ++i)
-         acc = Q6_Vw_vadd_VwVw(acc, vectors[i]);
-   }
-   uint64_t end = read_cycles();
-   __asm__ volatile("" ::: "memory");
-
-   g_sink[0] = acc;
-   *cycles = elapsed_cycles(start, end);
-   *checksum = checksum_vector(acc);
-   return AEE_SUCCESS;
+   uint64_t dsp_us, rb, wb;
+   int pmu_valid, engine_used;
+   return cdsp_peak_bench_mem_read_v2(handle, src, srcLen, repeats, 1,
+                                      MEM_ENGINE_HVX, MEM_FLAG_PMU, 0, 0,
+                                      cycles, &dsp_us, checksum, &rb, &wb,
+                                      &pmu_valid, &engine_used);
 }
 
 int cdsp_peak_bench_mem_write(remote_handle64 handle, uint8_t *dst, int dstLen,
                               int repeats, uint64_t *cycles,
                               uint64_t *checksum)
 {
-   const int nvec = dstLen / (int)sizeof(HVX_Vector);
-   HVX_Vector *vectors = (HVX_Vector *)dst;
-   HVX_Vector value = splat_u32(0x5a5a5a5au);
-   const HVX_Vector step = splat_u32(0x01010101u);
-
-   (void)handle;
-   if (!dst || dstLen <= 0 || repeats <= 0 || nvec <= 0)
-      return AEE_EBADPARM;
-
-   __asm__ volatile("" ::: "memory");
-   uint64_t start = read_cycles();
-   for (int r = 0; r < repeats; ++r) {
-      for (int i = 0; i < nvec; ++i)
-         vectors[i] = value;
-      value = Q6_Vw_vadd_VwVw(value, step);
-   }
-   uint64_t end = read_cycles();
-   __asm__ volatile("" ::: "memory");
-
-   *cycles = elapsed_cycles(start, end);
-   *checksum = checksum_bytes(dst, dstLen);
-   return AEE_SUCCESS;
+   uint64_t dsp_us, rb, wb;
+   int pmu_valid, engine_used;
+   return cdsp_peak_bench_mem_write_v2(handle, dst, dstLen, repeats, 1,
+                                       MEM_ENGINE_HVX, MEM_FLAG_PMU, cycles,
+                                       &dsp_us, checksum, &rb, &wb,
+                                       &pmu_valid, &engine_used);
 }
 
 int cdsp_peak_bench_mem_copy(remote_handle64 handle, const uint8_t *src,
@@ -536,34 +1099,11 @@ int cdsp_peak_bench_mem_copy(remote_handle64 handle, const uint8_t *src,
                              int repeats, uint64_t *cycles,
                              uint64_t *checksum)
 {
-   int nvec;
-   const HVX_Vector *src_vectors = (const HVX_Vector *)src;
-   HVX_Vector *dst_vectors = (HVX_Vector *)dst;
-   HVX_Vector acc = Q6_V_vzero();
-
-   (void)handle;
-   if (!src || !dst || srcLen <= 0 || dstLen <= 0 || repeats <= 0)
-      return AEE_EBADPARM;
-
-   nvec = srcLen < dstLen ? srcLen : dstLen;
-   nvec /= (int)sizeof(HVX_Vector);
-   if (nvec <= 0)
-      return AEE_EBADPARM;
-
-   __asm__ volatile("" ::: "memory");
-   uint64_t start = read_cycles();
-   for (int r = 0; r < repeats; ++r) {
-      for (int i = 0; i < nvec; ++i) {
-         HVX_Vector value = src_vectors[i];
-         dst_vectors[i] = value;
-         acc = Q6_Vw_vadd_VwVw(acc, value);
-      }
-   }
-   uint64_t end = read_cycles();
-   __asm__ volatile("" ::: "memory");
-
-   g_sink[0] = acc;
-   *cycles = elapsed_cycles(start, end);
-   *checksum = checksum_vector(acc) + checksum_bytes(dst, nvec * (int)sizeof(HVX_Vector));
-   return AEE_SUCCESS;
+   uint64_t dsp_us, rb, wb;
+   int pmu_valid, engine_used;
+   return cdsp_peak_bench_mem_copy_v2(handle, src, srcLen, dst, dstLen,
+                                      repeats, 1, MEM_ENGINE_HVX,
+                                      MEM_FLAG_PMU, 0, 0, cycles, &dsp_us,
+                                      checksum, &rb, &wb, &pmu_valid,
+                                      &engine_used);
 }

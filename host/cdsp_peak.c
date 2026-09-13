@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <inttypes.h>
 #include <limits.h>
+#include <math.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -59,9 +60,23 @@
 #define POWER_STEP_HMX 4
 #define POWER_STEP_HMX_V2 5
 
+#define MEM_ENGINE_AUTO 0
+#define MEM_ENGINE_HVX 1
+#define MEM_ENGINE_UDMA 2
+#define MEM_CACHE_AUTO 0
+#define MEM_CACHE_CACHED 1
+#define MEM_CACHE_UNCACHED 2
+#define MEM_PREFETCH_AUTO 0
+#define MEM_PREFETCH_NONE 1
+#define MEM_PREFETCH_L2 2
+#define MEM_FLAG_NONTEMPORAL 0x1
+#define MEM_FLAG_L2FETCH 0x2
+#define MEM_FLAG_PMU 0x4
+#define MEM_FLAG_DMA_BYPASS 0x8
+
 #define CDSP_PEAK_SKEL_URI_FORMAT \
-   "file:///libcdsp_peak_skel_%s.so?cdsp_peak_skel_handle_invoke" \
-   "&_modver=1.0&_idlver=0.1.0"
+   "file:///libcdsp_peak_skel_v2_%s.so?cdsp_peak_skel_handle_invoke" \
+   "&_modver=1.0&_idlver=0.2.0"
 
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #define ITERATION_GROUP_NONE 0
@@ -83,6 +98,15 @@ struct options {
    int threads;
    int threads_auto;
    int power_mode;
+   int mem_engine;
+   int mem_cache;
+   int mem_prefetch;
+   int mem_pmu;
+   int mem_nt;
+   int autotune;
+   int prefetch_bytes;
+   int prefetch_distance;
+   size_t offset_bytes;
    size_t size_mib;
    const char *scenario_filter;
 };
@@ -101,6 +125,12 @@ struct bench_result {
    uint64_t cycles;
    uint64_t checksum;
    double elapsed_ms;
+   uint64_t dsp_us;
+   uint64_t axi_read_bytes;
+   uint64_t axi_write_bytes;
+   uint64_t logical_bytes;
+   int pmu_valid;
+   int engine_used;
 };
 
 struct mem_scenario {
@@ -270,6 +300,26 @@ static const char *power_step_name(int step)
    }
 }
 
+static const char *mem_engine_name(int engine)
+{
+   switch (engine) {
+   case MEM_ENGINE_AUTO: return "auto";
+   case MEM_ENGINE_HVX: return "hvx";
+   case MEM_ENGINE_UDMA: return "udma";
+   default: return "unknown";
+   }
+}
+
+static const char *mem_cache_name(int cache)
+{
+   switch (cache) {
+   case MEM_CACHE_AUTO: return "auto";
+   case MEM_CACHE_CACHED: return "cached";
+   case MEM_CACHE_UNCACHED: return "uncached";
+   default: return "unknown";
+   }
+}
+
 static uint32_t normalize_hexagon_arch(uint32_t arch)
 {
    uint32_t low = arch & 0xffu;
@@ -366,12 +416,12 @@ static int executable_dir(char *dir, size_t dir_size)
 static bool executable_dir_has_skel(const char *dir)
 {
    static const char *skel_names[] = {
-      "libcdsp_peak_skel_v68.so",
-      "libcdsp_peak_skel_v69.so",
-      "libcdsp_peak_skel_v73.so",
-      "libcdsp_peak_skel_v75.so",
-      "libcdsp_peak_skel_v79.so",
-      "libcdsp_peak_skel_v81.so",
+      "libcdsp_peak_skel_v2_v68.so",
+      "libcdsp_peak_skel_v2_v69.so",
+      "libcdsp_peak_skel_v2_v73.so",
+      "libcdsp_peak_skel_v2_v75.so",
+      "libcdsp_peak_skel_v2_v79.so",
+      "libcdsp_peak_skel_v2_v81.so",
    };
    char path[PATH_MAX];
    size_t i;
@@ -487,6 +537,9 @@ static void usage(const char *prog)
 {
    printf("Usage: %s [--scenario all|name[,name...]] [--size-mib N] [--min-ms N]\n"
           "          [--iterations N] [--threads N]\n"
+          "          [--engine auto|hvx|udma] [--cache auto|cached|uncached]\n"
+          "          [--prefetch auto|none|l2] [--nt auto|on|off]\n"
+          "          [--pmu on|off] [--autotune]\n"
           "          [--domain N] [--unsigned-pd 0|1|optional]"
           " [--power none|max]\n"
           "          [--reset]\n\n"
@@ -544,6 +597,41 @@ static int parse_power_arg(const char *value)
    exit(2);
 }
 
+static int parse_mem_engine_arg(const char *value)
+{
+   if (!strcmp(value, "auto")) return MEM_ENGINE_AUTO;
+   if (!strcmp(value, "hvx")) return MEM_ENGINE_HVX;
+   if (!strcmp(value, "udma")) return MEM_ENGINE_UDMA;
+   fprintf(stderr, "invalid --engine: %s\n", value);
+   exit(2);
+}
+
+static int parse_mem_cache_arg(const char *value)
+{
+   if (!strcmp(value, "auto")) return MEM_CACHE_AUTO;
+   if (!strcmp(value, "cached")) return MEM_CACHE_CACHED;
+   if (!strcmp(value, "uncached")) return MEM_CACHE_UNCACHED;
+   fprintf(stderr, "invalid --cache: %s\n", value);
+   exit(2);
+}
+
+static int parse_mem_prefetch_arg(const char *value)
+{
+   if (!strcmp(value, "auto")) return MEM_PREFETCH_AUTO;
+   if (!strcmp(value, "none")) return MEM_PREFETCH_NONE;
+   if (!strcmp(value, "l2")) return MEM_PREFETCH_L2;
+   fprintf(stderr, "invalid --prefetch: %s\n", value);
+   exit(2);
+}
+
+static int parse_on_off_arg(const char *value, const char *name)
+{
+   if (!strcmp(value, "on") || !strcmp(value, "1")) return 1;
+   if (!strcmp(value, "off") || !strcmp(value, "0")) return 0;
+   fprintf(stderr, "invalid %s: %s\n", name, value);
+   exit(2);
+}
+
 static size_t parse_size_arg(const char *value, const char *name)
 {
    char *end = NULL;
@@ -561,12 +649,21 @@ static void parse_options(int argc, char **argv, struct options *opt)
    opt->domain = CDSP_DOMAIN_ID;
    opt->unsigned_pd = UNSIGNED_PD_REQUIRED;
    opt->reset = 0;
-   opt->min_ms = 300;
+   opt->min_ms = 500;
    opt->iterations = 0;
    opt->threads = 0;
    opt->threads_auto = 1;
    opt->power_mode = POWER_MAX;
-   opt->size_mib = 64;
+   opt->mem_engine = MEM_ENGINE_AUTO;
+   opt->mem_cache = MEM_CACHE_AUTO;
+   opt->mem_prefetch = MEM_PREFETCH_AUTO;
+   opt->mem_pmu = 1;
+   opt->mem_nt = -1;
+   opt->autotune = 0;
+   opt->prefetch_bytes = 8192;
+   opt->prefetch_distance = 2;
+   opt->offset_bytes = 0;
+   opt->size_mib = 256;
    opt->scenario_filter = "all";
 
    for (int i = 1; i < argc; ++i) {
@@ -587,6 +684,26 @@ static void parse_options(int argc, char **argv, struct options *opt)
          opt->unsigned_pd = parse_unsigned_pd_arg(argv[++i]);
       } else if (!strcmp(argv[i], "--power") && i + 1 < argc) {
          opt->power_mode = parse_power_arg(argv[++i]);
+      } else if (!strcmp(argv[i], "--engine") && i + 1 < argc) {
+         opt->mem_engine = parse_mem_engine_arg(argv[++i]);
+      } else if (!strcmp(argv[i], "--cache") && i + 1 < argc) {
+         opt->mem_cache = parse_mem_cache_arg(argv[++i]);
+      } else if (!strcmp(argv[i], "--prefetch") && i + 1 < argc) {
+         opt->mem_prefetch = parse_mem_prefetch_arg(argv[++i]);
+      } else if (!strcmp(argv[i], "--pmu") && i + 1 < argc) {
+         opt->mem_pmu = parse_on_off_arg(argv[++i], "--pmu");
+      } else if (!strcmp(argv[i], "--nt") && i + 1 < argc) {
+         const char *value = argv[++i];
+         opt->mem_nt = !strcmp(value, "auto") ? -1 :
+                       parse_on_off_arg(value, "--nt");
+      } else if (!strcmp(argv[i], "--prefetch-bytes") && i + 1 < argc) {
+         opt->prefetch_bytes = parse_int_arg(argv[++i], "--prefetch-bytes");
+      } else if (!strcmp(argv[i], "--prefetch-distance") && i + 1 < argc) {
+         opt->prefetch_distance = parse_int_arg(argv[++i], "--prefetch-distance");
+      } else if (!strcmp(argv[i], "--offset-kib") && i + 1 < argc) {
+         opt->offset_bytes = parse_size_arg(argv[++i], "--offset-kib") * 1024u;
+      } else if (!strcmp(argv[i], "--autotune")) {
+         opt->autotune = 1;
       } else if (!strcmp(argv[i], "--reset")) {
          opt->reset = 1;
       } else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
@@ -606,6 +723,15 @@ static void parse_options(int argc, char **argv, struct options *opt)
       opt->threads = MAX_THREADS;
    if (opt->size_mib == 0)
       opt->size_mib = 1;
+   if (opt->prefetch_bytes != 2048 && opt->prefetch_bytes != 4096 &&
+       opt->prefetch_bytes != 8192)
+      opt->prefetch_bytes = 8192;
+   if (opt->prefetch_distance != 2 && opt->prefetch_distance != 4 &&
+       opt->prefetch_distance != 8)
+      opt->prefetch_distance = 2;
+   opt->offset_bytes &= ~(size_t)127u;
+   if (opt->offset_bytes > 1024u * 1024u)
+      opt->offset_bytes = 1024u * 1024u;
 }
 
 static void resolve_thread_count(struct options *opt, uint32_t hvx_64b,
@@ -1041,146 +1167,283 @@ static int fill_source(uint8_t *src, size_t bytes)
 
 static int verify_copy(const uint8_t *src, const uint8_t *dst, size_t bytes)
 {
-   size_t probes = bytes < 4096 ? bytes : 4096;
+   return memcmp(src, dst, bytes) == 0 ? 0 : -1;
+}
 
-   for (size_t i = 0; i < probes; ++i) {
-      size_t idx = (i * 2654435761u) % bytes;
-      if (src[idx] != dst[idx])
+static int verify_write(const uint8_t *dst, size_t bytes)
+{
+   for (size_t i = 0; i < bytes; ++i)
+      if (dst[i] != 0x5a)
          return -1;
-   }
    return 0;
 }
 
-struct mem_thread_arg {
-   remote_handle64 handle;
-   const struct mem_scenario *scenario;
-   uint8_t *src;
-   uint8_t *dst;
-   int len;
-   int repeats;
+static int measure_mem(remote_handle64 handle, int workers,
+                       const struct mem_scenario *scenario,
+                       uint8_t *src, uint8_t *dst, size_t bytes,
+                       int repeats, int engine, int flags,
+                       int prefetch_bytes, int prefetch_distance,
+                       struct bench_result *result)
+{
    int err;
-   uint64_t cycles;
-   uint64_t checksum;
-};
+   double start = now_ms();
 
-static void *mem_thread_main(void *data)
-{
-   struct mem_thread_arg *arg = (struct mem_thread_arg *)data;
-
-   if (arg->scenario->kind == 0) {
-      arg->err = cdsp_peak_bench_mem_read(arg->handle, arg->src, arg->len,
-                                          arg->repeats, &arg->cycles,
-                                          &arg->checksum);
-   } else if (arg->scenario->kind == 1) {
-      arg->err = cdsp_peak_bench_mem_write(arg->handle, arg->dst, arg->len,
-                                           arg->repeats, &arg->cycles,
-                                           &arg->checksum);
+   if (scenario->kind == 0) {
+      err = cdsp_peak_bench_mem_read_v2(
+         handle, src, (int)bytes, repeats, workers, engine, flags,
+         prefetch_bytes, prefetch_distance, &result->cycles, &result->dsp_us,
+         &result->checksum, &result->axi_read_bytes,
+         &result->axi_write_bytes, &result->pmu_valid, &result->engine_used);
+   } else if (scenario->kind == 1) {
+      err = cdsp_peak_bench_mem_write_v2(
+         handle, dst, (int)bytes, repeats, workers, engine, flags,
+         &result->cycles, &result->dsp_us, &result->checksum,
+         &result->axi_read_bytes, &result->axi_write_bytes,
+         &result->pmu_valid, &result->engine_used);
    } else {
-      arg->err = cdsp_peak_bench_mem_copy(arg->handle, arg->src, arg->len,
-                                          arg->dst, arg->len, arg->repeats,
-                                          &arg->cycles, &arg->checksum);
-      if (!arg->err && verify_copy(arg->src, arg->dst, (size_t)arg->len))
-         arg->err = AEE_EFAILED;
-   }
-
-   return NULL;
-}
-
-static int measure_mem_threads(const remote_handle64 *handles, int nthreads,
-                               const struct mem_scenario *scenario,
-                               uint8_t **srcs, uint8_t **dsts, size_t bytes,
-                               int repeats, struct bench_result *result)
-{
-   struct mem_thread_arg *args =
-      (struct mem_thread_arg *)calloc((size_t)nthreads, sizeof(*args));
-   pthread_t *threads = NULL;
-   int len = (int)bytes;
-   int err = 0;
-   int created = 0;
-   double start;
-
-   if (!args)
-      return -ENOMEM;
-   if (nthreads > 1) {
-      threads = (pthread_t *)calloc((size_t)nthreads, sizeof(*threads));
-      if (!threads) {
-         free(args);
-         return -ENOMEM;
-      }
-   }
-
-   for (int i = 0; i < nthreads; ++i) {
-      args[i].handle = handles[i];
-      args[i].scenario = scenario;
-      args[i].src = srcs[i];
-      args[i].dst = dsts[i];
-      args[i].len = len;
-      args[i].repeats = repeats;
-   }
-
-   start = now_ms();
-   if (nthreads == 1) {
-      mem_thread_main(&args[0]);
-   } else {
-      for (int i = 0; i < nthreads; ++i) {
-         err = pthread_create(&threads[i], NULL, mem_thread_main, &args[i]);
-         if (err)
-            break;
-         ++created;
-      }
-      for (int i = 0; i < created; ++i)
-         pthread_join(threads[i], NULL);
+      err = cdsp_peak_bench_mem_copy_v2(
+         handle, src, (int)bytes, dst, (int)bytes, repeats, workers, engine,
+         flags, prefetch_bytes, prefetch_distance, &result->cycles,
+         &result->dsp_us, &result->checksum, &result->axi_read_bytes,
+         &result->axi_write_bytes, &result->pmu_valid, &result->engine_used);
    }
    result->elapsed_ms = now_ms() - start;
-
-   result->count = (uint64_t)repeats * (uint64_t)nthreads;
-   result->cycles = 0;
-   result->checksum = 0xcbf29ce484222325ULL;
+   result->count = (uint64_t)repeats;
+   result->logical_bytes = (uint64_t)bytes * (uint64_t)repeats;
 
    if (!err) {
-      for (int i = 0; i < nthreads; ++i) {
-         if (args[i].err) {
-            err = args[i].err;
-            break;
-         }
-         if (args[i].cycles > result->cycles)
-            result->cycles = args[i].cycles;
-         result->checksum = mix_checksum(result->checksum, args[i].checksum,
-                                         (uint64_t)i);
-      }
+      if (scenario->kind == 2 && verify_copy(src, dst, bytes))
+         return AEE_EFAILED;
+      if (scenario->kind == 1 && verify_write(dst, bytes))
+         return AEE_EFAILED;
    }
-
-   free(threads);
-   free(args);
    return err;
 }
 
 static int run_mem(const remote_handle64 *handles, const struct options *opt,
                    const struct mem_scenario *scenario, uint8_t **srcs,
-                   uint8_t **dsts, size_t bytes)
+                   uint8_t **dsts, size_t bytes, double *score_out)
 {
    int repeats = 1;
    int err;
+   int workers = opt->mem_engine == MEM_ENGINE_AUTO ? 1 : opt->threads;
+   int batch_target_ms = opt->min_ms < 20 ? opt->min_ms : 20;
+   const size_t max_rpc_window = 31u * 1024u * 1024u;
+   size_t work_bytes = bytes < max_rpc_window ? bytes : max_rpc_window;
+   size_t windows = (bytes + work_bytes - 1) / work_bytes;
+   int flags = opt->mem_nt == 0 ? 0 : MEM_FLAG_NONTEMPORAL;
    struct bench_result result = {0};
 
+   if (opt->autotune) {
+      static const int worker_choices[] = {1, 2, 4, 8};
+      static const int prefetch_bytes[] = {2048, 4096, 8192};
+      static const int distances[] = {2, 4, 8};
+      struct options best = *opt;
+      double best_score = -1.0;
+      int best_found = 0;
+
+      printf("autotune: scenario=%s cache=%s, each candidate warmup + >=%d ms\n",
+             scenario->name, mem_cache_name(opt->mem_cache), opt->min_ms);
+      for (unsigned wi = 0;
+           opt->mem_engine != MEM_ENGINE_UDMA &&
+           wi < ARRAY_SIZE(worker_choices); ++wi) {
+         int workers = worker_choices[wi];
+         if (workers > opt->threads)
+            continue;
+         for (int nt = 0; nt <= 1; ++nt) {
+            int prefetch_cases = scenario->kind == 1 ? 1 : 10;
+            for (int pi = 0; pi < prefetch_cases; ++pi) {
+               struct options candidate = *opt;
+               double candidate_score = 0.0;
+               candidate.autotune = 0;
+               candidate.threads = workers;
+               candidate.mem_engine = MEM_ENGINE_HVX;
+               candidate.mem_nt = nt;
+               candidate.mem_prefetch = pi == 0 ? MEM_PREFETCH_NONE :
+                                           MEM_PREFETCH_L2;
+               if (pi > 0) {
+                  int index = pi - 1;
+                  candidate.prefetch_bytes = prefetch_bytes[index / 3];
+                  candidate.prefetch_distance = distances[index % 3];
+               }
+               err = run_mem(handles, &candidate, scenario, srcs, dsts,
+                             bytes, &candidate_score);
+               if (err)
+                  return err;
+               if (!best_found || candidate_score > best_score) {
+                  best = candidate;
+                  best_score = candidate_score;
+                  best_found = 1;
+               }
+            }
+         }
+      }
+      if (opt->mem_engine == MEM_ENGINE_AUTO ||
+          opt->mem_engine == MEM_ENGINE_UDMA) {
+         struct options candidate = *opt;
+         double candidate_score = 0.0;
+         candidate.autotune = 0;
+         candidate.threads = 1;
+         candidate.mem_engine = MEM_ENGINE_UDMA;
+         candidate.mem_prefetch = MEM_PREFETCH_NONE;
+         err = run_mem(handles, &candidate, scenario, srcs, dsts, bytes,
+                       &candidate_score);
+         if (!err && (!best_found || candidate_score > best_score)) {
+            best = candidate;
+            best_score = candidate_score;
+            best_found = 1;
+         }
+      }
+      if (!best_found)
+         return AEE_EFAILED;
+
+      static const size_t offsets[] = {
+         0, 128, 4096, 64u * 1024u, 1024u * 1024u
+      };
+      for (unsigned oi = 0; oi < ARRAY_SIZE(offsets); ++oi) {
+         struct options candidate = best;
+         double candidate_score = 0.0;
+         candidate.offset_bytes = offsets[oi];
+         err = run_mem(handles, &candidate, scenario, srcs, dsts, bytes,
+                       &candidate_score);
+         if (!err && candidate_score > best_score) {
+            best = candidate;
+            best_score = candidate_score;
+         }
+      }
+
+      double samples[5];
+      double sum = 0.0;
+      for (int i = 0; i < 5; ++i) {
+         err = run_mem(handles, &best, scenario, srcs, dsts, bytes,
+                       &samples[i]);
+         if (err)
+            return err;
+         sum += samples[i];
+      }
+      for (int i = 1; i < 5; ++i) {
+         double value = samples[i];
+         int j = i;
+         while (j > 0 && samples[j - 1] > value) {
+            samples[j] = samples[j - 1];
+            --j;
+         }
+         samples[j] = value;
+      }
+      double mean = sum / 5.0;
+      double variance = 0.0;
+      for (int i = 0; i < 5; ++i) {
+         double delta = samples[i] - mean;
+         variance += delta * delta;
+      }
+      double stddev = sqrt(variance / 5.0);
+      printf("autotune-best scenario=%s engine=%s workers=%d nt=%s"
+             " prefetch=%s/%dB/x%d offset=%zuKiB"
+             " median=%.2f GB/s best=%.2f GB/s"
+             " stddev=%.2f CV=%.2f%% stable=%d\n",
+             scenario->name, mem_engine_name(best.mem_engine), best.threads,
+             best.mem_nt ? "on" : "off",
+             best.mem_prefetch == MEM_PREFETCH_L2 ? "l2" : "none",
+             best.prefetch_bytes, best.prefetch_distance,
+             best.offset_bytes / 1024u, samples[2],
+             samples[4], stddev, mean > 0.0 ? stddev / mean * 100.0 : 0.0,
+             mean > 0.0 && stddev / mean <= 0.05);
+      if (score_out)
+         *score_out = samples[2];
+      return 0;
+   }
+
+   if (opt->mem_pmu)
+      flags |= MEM_FLAG_PMU;
+   if (opt->mem_cache != MEM_CACHE_CACHED)
+      flags |= MEM_FLAG_DMA_BYPASS;
+   if (opt->mem_prefetch == MEM_PREFETCH_L2)
+      flags |= MEM_FLAG_L2FETCH;
+
+   /* Unreported warmup keeps code, mappings, and power state out of the sample. */
+   err = measure_mem(handles[0], workers, scenario,
+                     srcs[0] + opt->offset_bytes,
+                     dsts[0] + opt->offset_bytes,
+                     work_bytes, 1, opt->mem_engine, flags, opt->prefetch_bytes,
+                     opt->prefetch_distance, &result);
+   if (err)
+      return err;
+
    for (;;) {
-      err = measure_mem_threads(handles, opt->threads, scenario, srcs, dsts,
-                                bytes, repeats, &result);
+      memset(&result, 0, sizeof(result));
+      err = measure_mem(handles[0], workers, scenario,
+                        srcs[0] + opt->offset_bytes,
+                        dsts[0] + opt->offset_bytes,
+                        work_bytes, repeats, opt->mem_engine, flags,
+                        opt->prefetch_bytes, opt->prefetch_distance, &result);
       if (err)
          return err;
 
-      if (result.elapsed_ms >= (double)opt->min_ms || repeats > (1 << 24))
+      if ((double)result.dsp_us / 1000.0 >= (double)batch_target_ms ||
+          repeats > (1 << 24))
          break;
       repeats *= 2;
    }
 
-   double transferred = (double)bytes * (double)result.count *
-                        scenario->bytes_scale;
-   double score = transferred / (result.elapsed_ms / 1000.0) / 1.0e9;
-   double bytes_per_cycle = result.cycles ? transferred / (double)result.cycles : 0.0;
+   for (size_t window = 1;
+        window < windows ||
+        (double)result.dsp_us / 1000.0 < (double)opt->min_ms;
+        ++window) {
+      struct bench_result next = {0};
+      size_t window_index = window % windows;
+      size_t offset = window_index * work_bytes;
+      size_t window_bytes = bytes - offset < work_bytes ?
+                            bytes - offset : work_bytes;
+      err = measure_mem(handles[0], workers, scenario,
+                        srcs[window_index] + opt->offset_bytes,
+                        dsts[window_index] + opt->offset_bytes,
+                        window_bytes, repeats, opt->mem_engine, flags,
+                        opt->prefetch_bytes, opt->prefetch_distance, &next);
+      if (err)
+         return err;
+      result.count += next.count;
+      result.cycles += next.cycles;
+      result.dsp_us += next.dsp_us;
+      result.elapsed_ms += next.elapsed_ms;
+      result.axi_read_bytes += next.axi_read_bytes;
+      result.axi_write_bytes += next.axi_write_bytes;
+      result.logical_bytes += next.logical_bytes;
+      result.checksum ^= next.checksum;
+      result.pmu_valid = result.pmu_valid && next.pmu_valid;
+   }
 
-   print_row(scenario->name, opt->threads, result.count, result.elapsed_ms,
+   double seconds = (double)result.dsp_us / 1000000.0;
+   double transferred = (double)result.logical_bytes * scenario->bytes_scale;
+   double score = seconds > 0.0 ? transferred / seconds / 1.0e9 : 0.0;
+   double bytes_per_cycle = result.cycles ? transferred / (double)result.cycles : 0.0;
+   double axi_read_gbs = result.pmu_valid && seconds > 0.0 ?
+      (double)result.axi_read_bytes / seconds / 1.0e9 : 0.0;
+   double axi_write_gbs = result.pmu_valid && seconds > 0.0 ?
+      (double)result.axi_write_bytes / seconds / 1.0e9 : 0.0;
+   double observed_gbs = scenario->kind == 0 ? axi_read_gbs :
+                         scenario->kind == 1 ? axi_write_gbs :
+                         axi_read_gbs + axi_write_gbs;
+   int pmu_verified = result.pmu_valid && score > 0.0 &&
+                      observed_gbs >= score * 0.75 &&
+                      observed_gbs <= score * 1.25;
+
+   print_row(scenario->name, workers, result.count, result.elapsed_ms,
              result.cycles, bytes_per_cycle, score, "GB/s", result.checksum);
+   printf("  memory-detail engine=%s dsp_ms=%.3f pmu_valid=%d"
+          " axi_read=%.2f GB/s axi_write=%.2f GB/s axi_total=%.2f GB/s"
+          " pmu_verified=%d window=%zuMiB offset=%zuKiB"
+          " prefetch=%s/%dB/x%d nt=%s\n",
+          mem_engine_name(result.engine_used), (double)result.dsp_us / 1000.0,
+          result.pmu_valid, axi_read_gbs, axi_write_gbs,
+          axi_read_gbs + axi_write_gbs,
+          pmu_verified,
+          work_bytes / (1024u * 1024u),
+          opt->offset_bytes / 1024u,
+          (flags & MEM_FLAG_L2FETCH) ? "l2" : "none",
+          opt->prefetch_bytes, opt->prefetch_distance,
+          (flags & MEM_FLAG_NONTEMPORAL) ? "on" : "off");
+   if (score_out)
+      *score_out = (!opt->mem_pmu || pmu_verified) ? score : -1.0;
    return 0;
 }
 
@@ -1266,6 +1529,9 @@ int main(int argc, char **argv)
    uint32_t hmx_depth = 0;
    uint32_t hmx_spatial = 0;
    int power_applied_mask = 0;
+   int mem_max_workers = 0;
+   int udma_supported = 0;
+   int pmu_supported = 0;
    const char *skel_suffix;
    uint8_t **srcs = NULL;
    uint8_t **dsts = NULL;
@@ -1273,6 +1539,7 @@ int main(int argc, char **argv)
    uint8_t *hmx_weight = NULL;
    uint8_t *hmx_output = NULL;
    size_t bytes;
+   size_t mem_windows = 0;
    bool need_mem;
    bool need_hmx;
 
@@ -1365,6 +1632,23 @@ int main(int argc, char **argv)
       fprintf(stderr, "cdsp_peak_get_info failed: 0x%x\n", err);
       goto out;
    }
+   err = cdsp_peak_get_mem_caps(handles[0], &mem_max_workers,
+                                &udma_supported, &pmu_supported);
+   if (err) {
+      fprintf(stderr, "cdsp_peak_get_mem_caps failed: 0x%x\n", err);
+      goto out;
+   }
+   if (need_mem && opt.threads > mem_max_workers) {
+      fprintf(stderr, "memory --threads=%d exceeds DSP HVX contexts=%d\n",
+              opt.threads, mem_max_workers);
+      err = AEE_EBADPARM;
+      goto out;
+   }
+   if (need_mem && opt.mem_engine == MEM_ENGINE_UDMA && !udma_supported) {
+      fprintf(stderr, "UDMA is not available in this DSP process domain\n");
+      err = AEE_ENOSUCH;
+      goto out;
+   }
 
    (void)query_dsp_capability(opt.domain, VTCM_PAGE, &vtcm_page);
    (void)query_dsp_capability(opt.domain, VTCM_COUNT, &vtcm_count);
@@ -1373,36 +1657,47 @@ int main(int argc, char **argv)
 
    printf("cdsp_peak domain=%s arch=v%d skel=%s hvx=%dB hvx64=%u hvx128=%u"
           " timer_overhead=%" PRIu64
-          " cycles threads=%d buffer=%zu MiB/thread vtcm_page=%u"
+          " cycles threads=%d buffer=%zu MiB-total vtcm_page=%u"
           " vtcm_count=%u hmx_depth=%u hmx_spatial=%u power=%s"
-          " power_mask=0x%x\n",
+          " power_mask=0x%x mem_engine=%s mem_cache=%s"
+          " mem_workers=%d udma=%d pmu=%d\n",
           domain_name(opt.domain), arch, skel_suffix, hvx_bytes, hvx_64b,
           hvx_128b, timer_overhead, opt.threads, bytes / (1024u * 1024u),
           vtcm_page, vtcm_count, hmx_depth, hmx_spatial,
-          power_mode_name(opt.power_mode), power_applied_mask);
+          power_mode_name(opt.power_mode), power_applied_mask,
+          mem_engine_name(opt.mem_engine), mem_cache_name(opt.mem_cache),
+          mem_max_workers, udma_supported, pmu_supported);
 
    if (need_mem) {
-      srcs = (uint8_t **)calloc((size_t)opt.threads, sizeof(*srcs));
-      dsts = (uint8_t **)calloc((size_t)opt.threads, sizeof(*dsts));
+      const size_t max_rpc_window = 31u * 1024u * 1024u;
+      size_t mem_window_bytes = bytes < max_rpc_window ? bytes : max_rpc_window;
+      uint32_t rpcmem_flags = opt.mem_cache != MEM_CACHE_CACHED ?
+                             RPCMEM_FLAG_UNCACHED : RPCMEM_DEFAULT_FLAGS;
+      mem_windows = (bytes + mem_window_bytes - 1) / mem_window_bytes;
+      srcs = (uint8_t **)calloc(mem_windows, sizeof(*srcs));
+      dsts = (uint8_t **)calloc(mem_windows, sizeof(*dsts));
       if (!srcs || !dsts) {
          err = -ENOMEM;
          goto out;
       }
 
-      for (int i = 0; i < opt.threads; ++i) {
+      for (size_t i = 0; i < mem_windows; ++i) {
+         size_t offset = i * mem_window_bytes;
+         size_t chunk = bytes - offset < mem_window_bytes ?
+                        bytes - offset : mem_window_bytes;
          srcs[i] = (uint8_t *)rpcmem_alloc(RPCMEM_HEAP_ID_SYSTEM,
-                                           RPCMEM_DEFAULT_FLAGS, bytes);
+                                           rpcmem_flags,
+                                           chunk + 1024u * 1024u);
          dsts[i] = (uint8_t *)rpcmem_alloc(RPCMEM_HEAP_ID_SYSTEM,
-                                           RPCMEM_DEFAULT_FLAGS, bytes);
+                                           rpcmem_flags,
+                                           chunk + 1024u * 1024u);
          if (!srcs[i] || !dsts[i]) {
-            fprintf(stderr, "rpcmem_alloc thread %d failed for %zu bytes\n",
-                    i, bytes);
+            fprintf(stderr, "rpcmem_alloc failed for memory window %zu\n", i);
             err = -ENOMEM;
             goto out;
          }
-
-         fill_source(srcs[i], bytes);
-         memset(dsts[i], 0, bytes);
+         fill_source(srcs[i], chunk + 1024u * 1024u);
+         memset(dsts[i], 0, chunk + 1024u * 1024u);
       }
    }
 
@@ -1475,7 +1770,7 @@ int main(int argc, char **argv)
    for (unsigned i = 0; i < ARRAY_SIZE(mem_scenarios); ++i) {
       if (!scenario_enabled(&opt, mem_scenarios[i].name))
          continue;
-      err = run_mem(handles, &opt, &mem_scenarios[i], srcs, dsts, bytes);
+      err = run_mem(handles, &opt, &mem_scenarios[i], srcs, dsts, bytes, NULL);
       if (err) {
          fprintf(stderr, "%s failed: 0x%x\n", mem_scenarios[i].name, err);
          goto out;
@@ -1484,16 +1779,14 @@ int main(int argc, char **argv)
 
 out:
    if (srcs) {
-      for (int i = 0; i < opt.threads; ++i) {
+      for (size_t i = 0; i < mem_windows; ++i)
          if (srcs[i])
             rpcmem_free(srcs[i]);
-      }
    }
    if (dsts) {
-      for (int i = 0; i < opt.threads; ++i) {
+      for (size_t i = 0; i < mem_windows; ++i)
          if (dsts[i])
             rpcmem_free(dsts[i]);
-      }
    }
    if (hmx_activation)
       rpcmem_free(hmx_activation);

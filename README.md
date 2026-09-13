@@ -93,7 +93,7 @@ model:
 - Hexagon skels remain DSP-side ELF `.so` files and are copied beside
   `cdsp_peak.exe`.
 
-With Hexagon SDK installed at `C:\Qualcomm\Hexagon_SDK\6.5.0.1`:
+With Hexagon SDK installed at `C:\Qualcomm\Hexagon_SDK\6.6.0.0`:
 
 ```powershell
 cd C:\data\cdsp_peak
@@ -103,7 +103,7 @@ cd C:\data\cdsp_peak
 The direct command sequence is:
 
 ```powershell
-$cmd = 'call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvarsall.bat" arm64 && "C:\Qualcomm\Hexagon_SDK\6.5.0.1\tools\cmake-3.28.3-windows-arm64\bin\cmake.exe" -S . -B build-windows -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="C:/Program Files/Microsoft Visual Studio/18/Community/VC/Tools/Llvm/ARM64/bin/clang-cl.exe" -DCDSP_PEAK_SDK_ROOT="C:/Qualcomm/Hexagon_SDK/6.5.0.1" -DHEXAGON_TOOLS_ROOT="C:/Qualcomm/Hexagon_SDK/6.5.0.1/tools/HEXAGON_Tools/19.0.07" && "C:\Qualcomm\Hexagon_SDK\6.5.0.1\tools\cmake-3.28.3-windows-arm64\bin\cmake.exe" --build build-windows -j 4'
+$cmd = 'call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvarsall.bat" arm64 && "C:\Qualcomm\Hexagon_SDK\6.6.0.0\tools\cmake-3.28.3-windows-arm64\bin\cmake.exe" -S . -B build-windows -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="C:/Program Files/Microsoft Visual Studio/18/Community/VC/Tools/Llvm/ARM64/bin/clang-cl.exe" -DCDSP_PEAK_SDK_ROOT="C:/Qualcomm/Hexagon_SDK/6.6.0.0" -DHEXAGON_TOOLS_ROOT="C:/Qualcomm/Hexagon_SDK/6.6.0.0/tools/HEXAGON_Tools/19.0.07" && "C:\Qualcomm\Hexagon_SDK\6.6.0.0\tools\cmake-3.28.3-windows-arm64\bin\cmake.exe" --build build-windows -j 4'
 cmd.exe /d /s /c $cmd
 ```
 
@@ -128,7 +128,40 @@ $env:HEXAGON_HTP_CERT_PASSWORD="optional-pfx-password"
 ```
 
 The signed build emits `cdsp_peak_skel.cat` beside `cdsp_peak.exe` and the
-`libcdsp_peak_skel_v*.so` files.
+`libcdsp_peak_skel_v2_v*.so` files. The v2 filename is intentional: it avoids
+reusing a persistent CDSP module that was previously opened with the 0.1 IDL.
+
+### Memory bandwidth benchmark
+
+The memory interface is IDL 0.2.0. Memory scenarios use one FastRPC call and
+`--threads` DSP workers, not one host FastRPC session per worker. `--size-mib`
+is the total source/destination pool size. Windows FastRPC cannot reliably map
+a single allocation larger than 32 MiB on the tested driver, so pools are made
+from stable 31 MiB windows (plus up to 1 MiB offset padding) and rotated during
+long samples.
+
+```powershell
+.\build-windows\cdsp_peak.exe --scenario mem-read,mem-write,mem-copy `
+  --size-mib 256 --min-ms 500 --power max
+
+.\build-windows\cdsp_peak.exe --scenario mem-copy --engine udma `
+  --cache uncached --size-mib 256 --min-ms 500 --pmu on
+
+.\build-windows\cdsp_peak.exe --scenario mem-read --engine hvx `
+  --cache cached --threads 8 --prefetch auto --autotune
+```
+
+Options include `--engine auto|hvx|udma`,
+`--cache auto|cached|uncached`, `--prefetch auto|none|l2`,
+`--nt auto|on|off`, `--pmu on|off`, `--offset-kib`, and `--autotune`.
+`auto` uses the PMU-validated UDMA path with uncached/bypass mappings when it
+is available; explicit `hvx` exposes the worker/L2FETCH tuning space.
+
+Every write/copy timing includes completion synchronization. Output separates
+logical bandwidth from PMU-observed AXI read/write/total bandwidth and marks
+`pmu_verified=1` only when observed traffic agrees with the requested bytes.
+Long samples are accumulated from watchdog-safe DSP sub-batches; `dsp_ms` is
+the accumulated timed DSP duration and excludes FastRPC mapping overhead.
 
 Install the runnable files into one directory:
 
@@ -231,8 +264,8 @@ to be requested explicitly. `mem-copy` reports touched bytes as read plus
 written bytes, so its GB/s number is twice the copied payload size. When
 `--threads` is omitted,
 `cdsp_peak` uses the FastRPC-reported `HVX_SUPPORT_128B` count as the default
-thread count. `--threads` opens one FastRPC handle per host thread and gives
-each memory thread its own `--size-mib` source and destination buffers. The
+thread count. For memory scenarios it is the number of DSP workers inside one
+call; compute scenarios retain the host-session behavior. The
 `count` column is total calls for `rpc-null`, total iterations for compute
 scenarios, and total repeats for memory scenarios. Enabled int8 scenarios share
 one per-thread iteration count so their checksums are directly comparable. Use

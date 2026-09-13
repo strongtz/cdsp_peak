@@ -1,7 +1,7 @@
 #!/usr/bin/env pwsh
 
 param(
-    [string]$SdkRoot = "C:\Qualcomm\Hexagon_SDK\6.5.0.1",
+    [string]$SdkRoot = "C:\Qualcomm\Hexagon_SDK\6.6.0.0",
     [string]$BuildDir = "build-windows",
     [string]$BuildType = "Release",
     [string]$Cert = $env:HEXAGON_HTP_CERT,

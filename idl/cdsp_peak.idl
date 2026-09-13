@@ -2,7 +2,7 @@
 
 #include "remote.idl"
 
-const string IDL_VERSION = "0.1.0";
+const string IDL_VERSION = "0.2.0";
 
 interface cdsp_peak : remote_handle64 {
    long get_info(rout long arch, rout long hvx_bytes,
@@ -31,6 +31,54 @@ interface cdsp_peak : remote_handle64 {
                        in long repeats,
                        rout unsigned long long cycles,
                        rout unsigned long long checksum);
+
+   long get_mem_caps(rout long max_workers,
+                     rout long udma_supported,
+                     rout long pmu_supported);
+
+   long bench_mem_read_v2(in sequence<uint8_t> src,
+                          in long repeats,
+                          in long workers,
+                          in long engine,
+                          in long flags,
+                          in long prefetch_bytes,
+                          in long prefetch_distance,
+                          rout unsigned long long cycles,
+                          rout unsigned long long dsp_us,
+                          rout unsigned long long checksum,
+                          rout unsigned long long axi_read_bytes,
+                          rout unsigned long long axi_write_bytes,
+                          rout long pmu_valid,
+                          rout long engine_used);
+
+   long bench_mem_write_v2(inrout sequence<uint8_t> dst,
+                           in long repeats,
+                           in long workers,
+                           in long engine,
+                           in long flags,
+                           rout unsigned long long cycles,
+                           rout unsigned long long dsp_us,
+                           rout unsigned long long checksum,
+                           rout unsigned long long axi_read_bytes,
+                           rout unsigned long long axi_write_bytes,
+                           rout long pmu_valid,
+                           rout long engine_used);
+
+   long bench_mem_copy_v2(in sequence<uint8_t> src,
+                          inrout sequence<uint8_t> dst,
+                          in long repeats,
+                          in long workers,
+                          in long engine,
+                          in long flags,
+                          in long prefetch_bytes,
+                          in long prefetch_distance,
+                          rout unsigned long long cycles,
+                          rout unsigned long long dsp_us,
+                          rout unsigned long long checksum,
+                          rout unsigned long long axi_read_bytes,
+                          rout unsigned long long axi_write_bytes,
+                          rout long pmu_valid,
+                          rout long engine_used);
 
    long bench_hmx_int8(in sequence<uint8_t> activation,
                        in sequence<uint8_t> weight,
