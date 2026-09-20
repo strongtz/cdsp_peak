@@ -107,6 +107,8 @@ static uint64_t checksum_accumulators(HVX_Vector a0, HVX_Vector a1, HVX_Vector a
 
 #include "compute_validation.h"
 
+#if CDSP_PEAK_ARCH >= 79
+// Native IEEE HVX arithmetic is not part of the older QFloat baseline.
 static uint64_t run_fp32_kernel(int iterations, uint64_t *checksum, uint64_t *timing)
 {
    HVX_Vector a0 = splat_u32(0x3f800000u);
@@ -199,6 +201,8 @@ static uint64_t run_fp16_kernel(int iterations, uint64_t *checksum, uint64_t *ti
    *checksum = checksum_accumulators(a0, a1, a2, a3, a4, a5, a6, a7);
    return elapsed_cycles(start, end);
 }
+
+#endif
 
 static uint64_t run_qf16_kernel(int iterations, uint64_t *checksum, uint64_t *timing)
 {
@@ -532,12 +536,18 @@ int cdsp_peak_bench_compute(remote_handle64 handle, int kernel, int iterations,
       return AEE_EBADPARM;
 
    switch (kernel) {
+#if CDSP_PEAK_ARCH >= 79
    case CDSP_PEAK_KERNEL_FP32:
       *cycles = run_fp32_kernel(iterations, checksum, timing);
       break;
    case CDSP_PEAK_KERNEL_FP16:
       *cycles = run_fp16_kernel(iterations, checksum, timing);
       break;
+#else
+   case CDSP_PEAK_KERNEL_FP32:
+   case CDSP_PEAK_KERNEL_FP16:
+      return AEE_EUNSUPPORTED;
+#endif
    case CDSP_PEAK_KERNEL_INT8_FIXED:
       *cycles = run_int8_fixed_kernel(iterations, checksum, timing);
       break;

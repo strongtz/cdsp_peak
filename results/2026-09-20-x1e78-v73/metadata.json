@@ -1,0 +1,27 @@
+{
+  "device": "Snapdragon X Elite X1E78100 / Hexagon v73",
+  "baseline_commit": "27c9e704479c15f988efd7df21480336938b8553",
+  "source_changes": "v73 IEEE compatibility fix, not yet committed",
+  "samples": 3,
+  "min_ms": 100,
+  "remote_binary_hashes": [
+    {
+      "Path": "C:\\Users\\strongtz\\Downloads\\cdsp_peak\\build-windows\\cdsp_peak.exe",
+      "Hash": "7C6F0632E7376B75F69854DA6B54E762392E5D85EB908411F6578134A7240CFC"
+    },
+    {
+      "Path": "C:\\Users\\strongtz\\Downloads\\cdsp_peak\\build-windows\\libcdsp_peak_skel_v4_v73.so",
+      "Hash": "FC68FC2688E3A28D2A87A6DAB568E39B5F5CBD9186B04C6DE7F42CEFAE4B34D8"
+    },
+    {
+      "Path": "C:\\Users\\strongtz\\Downloads\\cdsp_peak\\build-windows\\cdsp_peak_skel.cat",
+      "Hash": "8161DAAB6D1412B834F2317F78EE8E012BF518905119AF9E78D0AAC1F63E989B"
+    }
+  ],
+  "source_sha256": {
+    "CMakeLists.txt": "225e129e31946b03fb78167a90dd4f30e425f2b8d05cd29b0f705733fe202bd7",
+    "Makefile": "cbae2d78c2e77a0d4e191f7bfa4821684fa05c92c90fd44c4b040019df9cd95e",
+    "dsp/cdsp_peak_imp.c": "d11654a4478672b112e40ee2f2e90d0563aa3a18d988b2c2b0eecc4285fe21bd",
+    "host/cdsp_peak.c": "270a4225ed5f408f6d82d2306065fa876e01b5cfb564e842d6d27ed49722a837"
+  }
+}

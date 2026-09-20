@@ -296,7 +296,7 @@ Run `scripts/validate_compute.ps1` on Windows after `scripts/build_windows.ps1`.
 It explicitly excludes memory, saves raw output and binary SHA-256 hashes, and
 runs all vector/HMX scenarios with `--min-ms 100 --samples 5`. SDK 6.6.0.0 /
 compiler 19.0.07 builds v68/v69/v73/v75/v79/v81; current device validation covers
-v81 only. See [the initial review](results/old/vector-hmx-review-2026-09-20.md).
+v81, plus the v73 subset described in [the v73 compatibility report](results/v73-ieee-compatibility-2026-09-20.md). See [the initial review](results/old/vector-hmx-review-2026-09-20.md).
 Historical result files describe older binaries and are not evidence for this
 implementation. ABI 0.3.0 uses the v4 skeleton filename to avoid stale modules.
 
@@ -307,6 +307,13 @@ reported separately. Samples shorter than 1 ms report `nan` throughput. Vector
 threads run within one RPC; timing spans the earliest worker start through the
 latest worker finish, including any scheduling gaps. These are synthetic
 resident-data instruction/tile rates, not whole-model or whole-NPU throughput.
+
+Native IEEE HVX scenarios (`fp32-vmuladd` and `fp16-vmpyacc`) are enabled only
+for v79/v81 builds. Older architectures print `SKIP` with no score; use the
+separately labeled QFloat scenarios there. Do not force `-mhvx-ieee-fp` on
+v68/v69/v73/v75. On X1E78100/v73, those forced IEEE instructions returned zero
+for nonzero reference cases. HMX FP16 is a separate path and passes validation
+on that device.
 
 Each vector scenario first checks scalar references at 1, 2, and 17 iterations.
 Timed FP16 results stay finite by using `a += a * -2`, which changes only the

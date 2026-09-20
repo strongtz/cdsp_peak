@@ -82,9 +82,9 @@ DSP_LDFLAGS_COMMON := -shared -G0 \
 define DSP_FLAG_VARS
 DSP_CFLAGS_$(1) := $$(DSP_CFLAGS_COMMON) -DCDSP_PEAK_ARCH=$(patsubst v%,%,$(1)) \
 	-m$(1) -mcpu=hexagon$(1) \
-	-mhvx=$(1) -mhvx-ieee-fp
+	-mhvx=$(1) $(if $(filter v79 v81,$(1)),-mhvx-ieee-fp)
 DSP_HMX_CFLAGS_$(1) := $$(DSP_CFLAGS_$(1)) -mhmx
-DSP_LDFLAGS_$(1) := -m$(1) -mcpu=hexagon$(1) -mhvx=$(1) -mhvx-ieee-fp \
+DSP_LDFLAGS_$(1) := -m$(1) -mcpu=hexagon$(1) -mhvx=$(1) $(if $(filter v79 v81,$(1)),-mhvx-ieee-fp) \
 	$$(DSP_LDFLAGS_COMMON) -Wl,-soname,libcdsp_peak_skel_v4_$(1).so
 endef
 

@@ -1,0 +1,4 @@
+fp32-vmuladd scalar reference failed at iterations=1: 0x80000401
+fp32-vmuladd failed: 0x80000401
+cdsp_peak domain=cdsp arch=v73 skel=v73 hvx=128B hvx64=0 hvx128=4 timer_overhead=3 cycles threads=4 buffer=256 MiB-total vtcm_page=8388608 vtcm_count=1 hmx_depth=0 hmx_spatial=0 power=max power_mask=0xf mem_engine=auto mem_cache=auto mem_workers=4 udma=1 pmu=1
+scenario                       threads        count      host_ms     dsp_cycles      ops/cycle        score           checksum

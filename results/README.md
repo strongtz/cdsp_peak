@@ -1,5 +1,6 @@
 # 测试结果
 
+- [v73 浮点兼容性修复](v73-ieee-compatibility-2026-09-20.md)：X1E78100 的 IEEE 测试跳过说明、远端回归及部署记录。
 - [最新 INT8 80 TOPS 验证报告](int8-80tops-validation-2026-09-20.md)：包含数学布局、测量口径与对外表述。
 - [最新原始数据](2026-09-20-x2e94-wdeep/compute-hmx.txt)：23 项 vector/HMX 回归；同目录保存长测、反汇编及环境记录。
 - [早期复核报告](old/vector-hmx-review-2026-09-20.md)：首次修复阶段的结果，部分结论已被最新报告取代。

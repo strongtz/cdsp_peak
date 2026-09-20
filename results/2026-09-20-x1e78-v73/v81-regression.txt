@@ -1,0 +1,14 @@
+cdsp_peak domain=cdsp arch=v81 skel=v81 hvx=128B hvx64=0 hvx128=8 timer_overhead=3 cycles threads=8 buffer=256 MiB-total vtcm_page=8388608 vtcm_count=1 hmx_depth=0 hmx_spatial=0 power=max power_mask=0x1f mem_engine=auto mem_cache=auto mem_workers=8 udma=1 pmu=1
+scenario                       threads        count      host_ms     dsp_cycles      ops/cycle        score           checksum
+  validation fp32-vmuladd: PASS scalar-reference iterations=1,2,17; timed-output-checked
+  compute-detail dsp_ms=145.458 dsp_ms_range=145.458..145.458 samples=3 host_score=284.423 GFLOPS timing=gated-dsp-workers timing_valid=1
+fp32-vmuladd                         8     81920000      147.467      307207815        136.530    288.35 GFLOPS 0x9594f474fe48550d
+  validation fp16-vmpyacc: PASS scalar-reference iterations=1,2,17; timed-output-checked
+  compute-detail dsp_ms=155.155 dsp_ms_range=155.155..155.156 samples=3 host_score=538.337 GFLOPS timing=gated-dsp-workers timing_valid=1
+fp16-vmpyacc                         8     81920000      155.825      327687713        255.994    540.66 GFLOPS 0xf6dd99e8aeac6f0d
+  validation qf16-vmpyadd: PASS scalar-reference iterations=1,2,17; timed-output-checked
+  compute-detail dsp_ms=174.549 dsp_ms_range=174.549..174.550 samples=3 host_score=958.262 GFLOPS timing=gated-dsp-workers timing_valid=1
+qf16-vmpyadd                         8    163840000      175.080      368647827        455.101    961.18 GFLOPS 0x3b271c27fdfc830d
+  validation qf32-vmpyadd: PASS scalar-reference iterations=1,2,17; timed-output-checked
+  compute-detail dsp_ms=174.549 dsp_ms_range=174.549..174.549 samples=3 host_score=479.606 GFLOPS timing=gated-dsp-workers timing_valid=1
+qf32-vmpyadd                         8    163840000      174.906      368647695        227.551    480.59 GFLOPS 0x8ff75a064dd0e70d

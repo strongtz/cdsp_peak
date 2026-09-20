@@ -1,0 +1,70 @@
+warning: HMX scenarios use one FastRPC handle; --threads is ignored for HMX rows
+cdsp_peak domain=cdsp arch=v73 skel=v73 hvx=128B hvx64=0 hvx128=4 timer_overhead=3 cycles threads=4 buffer=256 MiB-total vtcm_page=8388608 vtcm_count=1 hmx_depth=0 hmx_spatial=0 power=max power_mask=0xf mem_engine=auto mem_cache=auto mem_workers=4 udma=1 pmu=1
+scenario                       threads        count      host_ms     dsp_cycles      ops/cycle        score           checksum
+  SKIP fp32-vmuladd: native IEEE HVX arithmetic requires v79+; v73 uses QFloat (qf16-vmpyadd / qf32-vmpyadd). No score reported.
+  SKIP fp16-vmpyacc: native IEEE HVX arithmetic requires v79+; v73 uses QFloat (qf16-vmpyadd / qf32-vmpyadd). No score reported.
+  validation qf16-vmpyadd: PASS scalar-reference iterations=1,2,17; timed-output-checked
+  compute-detail dsp_ms=117.073 dsp_ms_range=117.071..117.076 samples=3 host_score=356.484 GFLOPS timing=gated-dsp-workers timing_valid=1
+qf16-vmpyadd                         4     40960000      117.658      164089913        255.610    358.26 GFLOPS 0x74e1744ba178e495
+  validation qf32-vmpyadd: PASS scalar-reference iterations=1,2,17; timed-output-checked
+  compute-detail dsp_ms=117.073 dsp_ms_range=117.069..117.074 samples=3 host_score=178.438 GFLOPS timing=gated-dsp-workers timing_valid=1
+qf32-vmpyadd                         4     40960000      117.529      164088901        127.806    179.13 GFLOPS 0x33f427c5fbed6695
+  validation int8-vrmpyacc: PASS scalar-reference iterations=1,2,17; timed-output-checked
+  compute-detail dsp_ms=233.793 dsp_ms_range=233.793..233.793 samples=3 host_score=716.332 GIOPS timing=gated-dsp-workers timing_valid=1
+int8-vrmpyacc                        4     81920000      234.210      327684220        511.993    717.61 GIOPS  0x05cc30448fe98495
+  validation int8-vrmpy-add: PASS scalar-reference iterations=1,2,17; timed-output-checked
+  compute-detail dsp_ms=175.599 dsp_ms_range=175.599..175.604 samples=3 host_score=953.975 GIOPS timing=gated-dsp-workers timing_valid=1
+int8-vrmpy-add                       4     81920000      175.867      246119910        681.668    955.43 GIOPS  0x05cc30448fe98495
+hmx-resource                         1            1        0.152              0          0.000    151.70 us/call 0x6232dc4e9f089bd6
+hmx-cached                           1            1        0.183              0          0.000    183.10 us/call 0x6c463f1fa9f7e5f7
+hmx-lock                             1            1        0.195              0          0.000    195.00 us/call 0xcc4b931753c22966
+  validation hmx-int8-ub: PASS cases=10 all-elements MAC=2 shape=64x32x32 precision=A8W8
+  hmx-detail dsp_ms=149.699 dsp_ms_range=149.699..149.701 samples=3 verified=1 timing_valid=1
+  host-throughput 7326.370 GIOPS; score below uses DSP time, MAC=2
+hmx-int8-ub                          1      8388608      150.076      209819354       5240.277   7344.82 GIOPS  0x0a6dd1a982a6c325
+  hmx-detail dsp_ms=173.660 dsp_ms_range=173.656..173.661 samples=3 verified=0 timing_valid=1
+  instruction-probe: MAC shape/output semantics unverified; no TOPS reported
+hmx-int8-cm-ub                       1      8388608      174.048      243401704            nan     96.61 Mpkt/s 0x95057191a07ec325
+  hmx-detail dsp_ms=155.634 dsp_ms_range=155.629..155.634 samples=3 verified=0 timing_valid=1
+  instruction-probe: MAC shape/output semantics unverified; no TOPS reported
+hmx-int8-uh                          1      8388608      156.131      218135839            nan     53.90 Mpkt/s 0x9ee7c43c54e6c325
+  validation hmx-int8-ub-x16: PASS cases=10 all-elements MAC=2 shape=64x32x32 precision=A8W8
+  hmx-detail dsp_ms=160.334 dsp_ms_range=160.326..160.334 samples=3 verified=1 timing_valid=1
+  host-throughput 27374.120 GIOPS; score below uses DSP time, MAC=2
+hmx-int8-ub-x16                      1      2097152      160.664      224724158      19570.867  27430.53 GIOPS  0x0a6dd1a982a6c325
+  hmx-detail dsp_ms=180.976 dsp_ms_range=180.976..180.977 samples=3 verified=0 timing_valid=1
+  instruction-probe: MAC shape/output semantics unverified; no TOPS reported
+hmx-int8-uh-x16                      1      2097152      181.389      253656522            nan    185.41 Mpkt/s 0x0a6dd1a982a6c325
+  validation hmx-int8-ub-full-x16: PASS cases=10 all-elements MAC=2 shape=64x32x32 precision=A8W8
+  hmx-detail dsp_ms=160.327 dsp_ms_range=160.322..160.329 samples=3 verified=1 timing_valid=1
+  host-throughput 27355.459 GIOPS; score below uses DSP time, MAC=2
+hmx-int8-ub-full-x16                 1      2097152      160.774      224714188      19571.735  27431.73 GIOPS  0x0a6dd1a982a6c325
+  validation hmx-int8-ub-full-x32: PASS cases=10 all-elements MAC=2 shape=64x32x32 precision=A8W8
+  hmx-detail dsp_ms=158.863 dsp_ms_range=158.862..158.884 samples=3 verified=1 timing_valid=1
+  host-throughput 27584.111 GIOPS; score below uses DSP time, MAC=2
+hmx-int8-ub-full-x32                 1      1048576      159.441      222661887      19752.130  27684.52 GIOPS  0x0a6dd1a982a6c325
+  validation hmx-int8-ub-full-x64: PASS cases=10 all-elements MAC=2 shape=64x32x32 precision=A8W8
+  hmx-detail dsp_ms=159.375 dsp_ms_range=159.358..159.381 samples=3 verified=1 timing_valid=1
+  host-throughput 27495.077 GIOPS; score below uses DSP time, MAC=2
+hmx-int8-ub-full-x64                 1       524288      159.958      223380015      19688.630  27595.59 GIOPS  0x0a6dd1a982a6c325
+  hmx-detail dsp_ms=168.512 dsp_ms_range=168.479..168.592 samples=3 verified=0 timing_valid=1
+  instruction-probe: MAC shape/output semantics unverified; no TOPS reported
+hmx-int8-uh2x2-full-x64              1       524288      169.053      236186284            nan    199.12 Mpkt/s 0x40a4629b4630a325
+  hmx-detail dsp_ms=164.588 dsp_ms_range=164.588..164.589 samples=3 verified=0 timing_valid=1
+  instruction-probe: MAC shape/output semantics unverified; no TOPS reported
+hmx-int8-ub-adeep32                  1      1048576      165.101      230686733            nan      6.37 Mpkt/s 0x6e00375db3c50b25
+  validation hmx-int8-ub-wdeep-full-x64: PASS cases=12 all-elements MAC=2 shape=64x32x64 precision=A8W8
+  hmx-detail dsp_ms=199.002 dsp_ms_range=199.002..199.002 samples=3 verified=1 timing_valid=1
+  host-throughput 44094.737 GIOPS; score below uses DSP time, MAC=2
+hmx-int8-ub-wdeep-full-x64           1       524288      199.482      278921586      31536.078  44201.03 GIOPS  0x34380250152b6325
+  validation hmx-int8-ub-wdeep-full-x256: PASS cases=12 all-elements MAC=2 shape=64x32x64 precision=A8W8
+  hmx-detail dsp_ms=193.392 dsp_ms_range=193.391..193.392 samples=3 verified=1 timing_valid=1
+  host-throughput 45377.104 GIOPS; score below uses DSP time, MAC=2
+hmx-int8-ub-wdeep-full-x256          1       131072      193.844      271057144      32451.065  45483.23 GIOPS  0x34380250152b6325
+  validation hmx-fp16-hf-x64: PASS cases=9 all-elements MAC=2 shape=32x32x32 precision=FP16
+  hmx-detail dsp_ms=100.249 dsp_ms_range=100.249..100.249 samples=3 verified=1 timing_valid=1
+  host-throughput 10901.721 GFLOPS; score below uses DSP time, MAC=2
+hmx-fp16-hf-x64                      1       262144      100.857      140509442       7825.180  10967.81 GFLOPS 0x19ded341c433e325
+  hmx-detail dsp_ms=159.644 dsp_ms_range=159.627..159.664 samples=3 verified=0 timing_valid=1
+  instruction-probe: MAC shape/output semantics unverified; no TOPS reported
+hmx-int4-ub-wn2x-full-x64            1       524288      160.130      223756855            nan    210.18 Mpkt/s 0x963968ad57eaeb25

@@ -1732,6 +1732,14 @@ int main(int argc, char **argv)
       if (!scenario_enabled(&opt, compute_scenarios[i].name))
          continue;
 
+      if (arch < 79 && (compute_scenarios[i].kernel == KERNEL_FP32 ||
+                        compute_scenarios[i].kernel == KERNEL_FP16)) {
+         terminal_printf("\033[33m", "  SKIP %s: native IEEE HVX arithmetic requires v79+; "
+                         "v%d uses QFloat (qf16-vmpyadd / qf32-vmpyadd). No score reported.\n",
+                         compute_scenarios[i].name, arch);
+         continue;
+      }
+
       if (compute_scenarios[i].iteration_group != ITERATION_GROUP_NONE) {
          unsigned group_bit = 1u << compute_scenarios[i].iteration_group;
 

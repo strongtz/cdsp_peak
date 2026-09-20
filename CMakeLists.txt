@@ -121,13 +121,17 @@ foreach (ARCH IN LISTS CDSP_PEAK_DSP_ARCHES)
     set(SKEL_SO "${DSP_DIR}/libcdsp_peak_skel_v4_${ARCH}.so")
     set(QURT_LIB "${CDSP_PEAK_SDK_ROOT}/rtos/qurt/compute${ARCH}/lib/pic/libqurt.a")
 
+    set(DSP_IEEE_FP_FLAG "")
+    if (ARCH_NUM GREATER_EQUAL 79)
+        set(DSP_IEEE_FP_FLAG -mhvx-ieee-fp)
+    endif()
     set(DSP_COMMON_FLAGS
         -O3 -G0 -fPIC -Wall -Werror
         -DCDSP_PEAK_ARCH=${ARCH_NUM}
         -m${ARCH}
         -mcpu=hexagon${ARCH}
         -mhvx=${ARCH}
-        -mhvx-ieee-fp
+        ${DSP_IEEE_FP_FLAG}
     )
     foreach (INC_DIR IN LISTS DSP_INCLUDE_DIRS)
         list(APPEND DSP_COMMON_FLAGS "-I${INC_DIR}")
@@ -186,7 +190,7 @@ foreach (ARCH IN LISTS CDSP_PEAK_DSP_ARCHES)
             -m${ARCH}
             -mcpu=hexagon${ARCH}
             -mhvx=${ARCH}
-            -mhvx-ieee-fp
+            ${DSP_IEEE_FP_FLAG}
             -shared
             -G0
             -Wl,-Bsymbolic
