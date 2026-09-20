@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <hexagon_types.h>
@@ -35,7 +36,6 @@ struct cdsp_peak_state {
 };
 
 static struct cdsp_peak_state g_state;
-static HVX_Vector g_sink[8] __attribute__((aligned(128)));
 
 static inline uint64_t read_cycles(void)
 {
@@ -101,12 +101,13 @@ static uint64_t checksum_accumulators(HVX_Vector a0, HVX_Vector a1, HVX_Vector a
    HVX_Vector sum5 = Q6_Vw_vadd_VwVw(sum2, sum3);
    HVX_Vector sum = Q6_Vw_vadd_VwVw(sum4, sum5);
 
-   g_sink[0] = sum;
    return checksum_vector(sum) ^ checksum_vector(a0) ^ checksum_vector(a3) ^
           checksum_vector(a5) ^ checksum_vector(a7);
 }
 
-static uint64_t run_fp32_kernel(int iterations, uint64_t *checksum)
+#include "compute_validation.h"
+
+static uint64_t run_fp32_kernel(int iterations, uint64_t *checksum, uint64_t *timing)
 {
    HVX_Vector a0 = splat_u32(0x3f800000u);
    HVX_Vector a1 = splat_u32(0x3f810000u);
@@ -126,6 +127,7 @@ static uint64_t run_fp32_kernel(int iterations, uint64_t *checksum)
    const HVX_Vector b7 = splat_u32(0x3f070000u);
 
    __asm__ volatile("" ::: "memory");
+   uint64_t start_us = HAP_perf_get_time_us();
    uint64_t start = read_cycles();
    for (int i = 0; i < iterations; ++i) {
       a0 = Q6_Vsf_vadd_VsfVsf(Q6_Vsf_vmpy_VsfVsf(a0, b0), b0);
@@ -138,13 +140,20 @@ static uint64_t run_fp32_kernel(int iterations, uint64_t *checksum)
       a7 = Q6_Vsf_vadd_VsfVsf(Q6_Vsf_vmpy_VsfVsf(a7, b7), b7);
    }
    uint64_t end = read_cycles();
+   uint64_t end_us = HAP_perf_get_time_us();
+   timing[0] = start;
+   timing[1] = end;
+   timing[2] = start_us;
+   timing[3] = end_us;
    __asm__ volatile("" ::: "memory");
 
+   if (!verify_accumulators(0, iterations, a0, a1, a2, a3, a4, a5, a6, a7, checksum))
+      return UINT64_MAX;
    *checksum = checksum_accumulators(a0, a1, a2, a3, a4, a5, a6, a7);
    return elapsed_cycles(start, end);
 }
 
-static uint64_t run_fp16_kernel(int iterations, uint64_t *checksum)
+static uint64_t run_fp16_kernel(int iterations, uint64_t *checksum, uint64_t *timing)
 {
    HVX_Vector a0 = splat_u32(0x3c003c00u);
    HVX_Vector a1 = splat_u32(0x3c103c10u);
@@ -154,16 +163,18 @@ static uint64_t run_fp16_kernel(int iterations, uint64_t *checksum)
    HVX_Vector a5 = splat_u32(0x3c503c50u);
    HVX_Vector a6 = splat_u32(0x3c603c60u);
    HVX_Vector a7 = splat_u32(0x3c703c70u);
-   const HVX_Vector b0 = splat_u32(0x38003800u);
-   const HVX_Vector b1 = splat_u32(0x38103810u);
-   const HVX_Vector b2 = splat_u32(0x38203820u);
-   const HVX_Vector b3 = splat_u32(0x38303830u);
-   const HVX_Vector b4 = splat_u32(0x38403840u);
-   const HVX_Vector b5 = splat_u32(0x38503850u);
-   const HVX_Vector b6 = splat_u32(0x38603860u);
-   const HVX_Vector b7 = splat_u32(0x38703870u);
+   // a + a * (-2) toggles sign exactly and stays finite for arbitrarily long runs.
+   const HVX_Vector b0 = splat_u32(0xc000c000u);
+   const HVX_Vector b1 = splat_u32(0xc000c000u);
+   const HVX_Vector b2 = splat_u32(0xc000c000u);
+   const HVX_Vector b3 = splat_u32(0xc000c000u);
+   const HVX_Vector b4 = splat_u32(0xc000c000u);
+   const HVX_Vector b5 = splat_u32(0xc000c000u);
+   const HVX_Vector b6 = splat_u32(0xc000c000u);
+   const HVX_Vector b7 = splat_u32(0xc000c000u);
 
    __asm__ volatile("" ::: "memory");
+   uint64_t start_us = HAP_perf_get_time_us();
    uint64_t start = read_cycles();
    for (int i = 0; i < iterations; ++i) {
       a0 = Q6_Vhf_vmpyacc_VhfVhfVhf(a0, a0, b0);
@@ -176,13 +187,20 @@ static uint64_t run_fp16_kernel(int iterations, uint64_t *checksum)
       a7 = Q6_Vhf_vmpyacc_VhfVhfVhf(a7, a7, b7);
    }
    uint64_t end = read_cycles();
+   uint64_t end_us = HAP_perf_get_time_us();
+   timing[0] = start;
+   timing[1] = end;
+   timing[2] = start_us;
+   timing[3] = end_us;
    __asm__ volatile("" ::: "memory");
 
+   if (!verify_accumulators(1, iterations, a0, a1, a2, a3, a4, a5, a6, a7, checksum))
+      return UINT64_MAX;
    *checksum = checksum_accumulators(a0, a1, a2, a3, a4, a5, a6, a7);
    return elapsed_cycles(start, end);
 }
 
-static uint64_t run_qf16_kernel(int iterations, uint64_t *checksum)
+static uint64_t run_qf16_kernel(int iterations, uint64_t *checksum, uint64_t *timing)
 {
    HVX_Vector a0 = splat_u32(0x3c003c00u);
    HVX_Vector a1 = splat_u32(0x3c103c10u);
@@ -210,6 +228,7 @@ static uint64_t run_qf16_kernel(int iterations, uint64_t *checksum)
    HVX_Vector acc7 = Q6_V_vzero();
 
    __asm__ volatile("" ::: "memory");
+   uint64_t start_us = HAP_perf_get_time_us();
    uint64_t start = read_cycles();
    for (int i = 0; i < iterations; ++i) {
       KEEP_VECTORS4(a0, a1, a2, a3);
@@ -235,15 +254,32 @@ static uint64_t run_qf16_kernel(int iterations, uint64_t *checksum)
       acc6 = Q6_Vqf16_vadd_Vqf16Vqf16(acc6, prod6);
       acc7 = Q6_Vqf16_vadd_Vqf16Vqf16(acc7, prod7);
    }
+   /* Convert while the extended QFloat register state is still live.
+    * A plain vector copy/store or a call may discard it on v79+. */
+   acc0 = Q6_Vhf_equals_Vqf16(acc0);
+   acc1 = Q6_Vhf_equals_Vqf16(acc1);
+   acc2 = Q6_Vhf_equals_Vqf16(acc2);
+   acc3 = Q6_Vhf_equals_Vqf16(acc3);
+   acc4 = Q6_Vhf_equals_Vqf16(acc4);
+   acc5 = Q6_Vhf_equals_Vqf16(acc5);
+   acc6 = Q6_Vhf_equals_Vqf16(acc6);
+   acc7 = Q6_Vhf_equals_Vqf16(acc7);
    uint64_t end = read_cycles();
+   uint64_t end_us = HAP_perf_get_time_us();
+   timing[0] = start;
+   timing[1] = end;
+   timing[2] = start_us;
+   timing[3] = end_us;
    __asm__ volatile("" ::: "memory");
 
+   if (!verify_accumulators(4, iterations, acc0, acc1, acc2, acc3, acc4, acc5, acc6, acc7, checksum))
+      return UINT64_MAX;
    *checksum = checksum_accumulators(acc0, acc1, acc2, acc3, acc4, acc5,
                                      acc6, acc7);
    return elapsed_cycles(start, end);
 }
 
-static uint64_t run_qf32_kernel(int iterations, uint64_t *checksum)
+static uint64_t run_qf32_kernel(int iterations, uint64_t *checksum, uint64_t *timing)
 {
    HVX_Vector a0 = splat_u32(0x3f800000u);
    HVX_Vector a1 = splat_u32(0x3f810000u);
@@ -271,6 +307,7 @@ static uint64_t run_qf32_kernel(int iterations, uint64_t *checksum)
    HVX_Vector acc7 = Q6_V_vzero();
 
    __asm__ volatile("" ::: "memory");
+   uint64_t start_us = HAP_perf_get_time_us();
    uint64_t start = read_cycles();
    for (int i = 0; i < iterations; ++i) {
       KEEP_VECTORS4(a0, a1, a2, a3);
@@ -296,15 +333,32 @@ static uint64_t run_qf32_kernel(int iterations, uint64_t *checksum)
       acc6 = Q6_Vqf32_vadd_Vqf32Vqf32(acc6, prod6);
       acc7 = Q6_Vqf32_vadd_Vqf32Vqf32(acc7, prod7);
    }
+   /* Convert while the extended QFloat register state is still live.
+    * A plain vector copy/store or a call may discard it on v79+. */
+   acc0 = Q6_Vsf_equals_Vqf32(acc0);
+   acc1 = Q6_Vsf_equals_Vqf32(acc1);
+   acc2 = Q6_Vsf_equals_Vqf32(acc2);
+   acc3 = Q6_Vsf_equals_Vqf32(acc3);
+   acc4 = Q6_Vsf_equals_Vqf32(acc4);
+   acc5 = Q6_Vsf_equals_Vqf32(acc5);
+   acc6 = Q6_Vsf_equals_Vqf32(acc6);
+   acc7 = Q6_Vsf_equals_Vqf32(acc7);
    uint64_t end = read_cycles();
+   uint64_t end_us = HAP_perf_get_time_us();
+   timing[0] = start;
+   timing[1] = end;
+   timing[2] = start_us;
+   timing[3] = end_us;
    __asm__ volatile("" ::: "memory");
 
+   if (!verify_accumulators(5, iterations, acc0, acc1, acc2, acc3, acc4, acc5, acc6, acc7, checksum))
+      return UINT64_MAX;
    *checksum = checksum_accumulators(acc0, acc1, acc2, acc3, acc4, acc5,
                                      acc6, acc7);
    return elapsed_cycles(start, end);
 }
 
-static uint64_t run_int8_fixed_kernel(int iterations, uint64_t *checksum)
+static uint64_t run_int8_fixed_kernel(int iterations, uint64_t *checksum, uint64_t *timing)
 {
    const HVX_Vector a0 = splat_u32(0x01020304u);
    const HVX_Vector a1 = splat_u32(0x05060708u);
@@ -332,6 +386,7 @@ static uint64_t run_int8_fixed_kernel(int iterations, uint64_t *checksum)
    const HVX_Vector b7 = splat_u32(0x08080808u);
 
    __asm__ volatile("" ::: "memory");
+   uint64_t start_us = HAP_perf_get_time_us();
    uint64_t start = read_cycles();
    for (int i = 0; i < iterations; ++i) {
       acc0 = Q6_Vw_vrmpyacc_VwVubVb(acc0, a0, b0);
@@ -344,14 +399,21 @@ static uint64_t run_int8_fixed_kernel(int iterations, uint64_t *checksum)
       acc7 = Q6_Vw_vrmpyacc_VwVubVb(acc7, a7, b7);
    }
    uint64_t end = read_cycles();
+   uint64_t end_us = HAP_perf_get_time_us();
+   timing[0] = start;
+   timing[1] = end;
+   timing[2] = start_us;
+   timing[3] = end_us;
    __asm__ volatile("" ::: "memory");
 
+   if (!verify_accumulators(2, iterations, acc0, acc1, acc2, acc3, acc4, acc5, acc6, acc7, checksum))
+      return UINT64_MAX;
    *checksum = checksum_accumulators(acc0, acc1, acc2, acc3, acc4, acc5,
                                      acc6, acc7);
    return elapsed_cycles(start, end);
 }
 
-static uint64_t run_int8_add_fixed_kernel(int iterations, uint64_t *checksum)
+static uint64_t run_int8_add_fixed_kernel(int iterations, uint64_t *checksum, uint64_t *timing)
 {
    HVX_Vector a0 = splat_u32(0x01020304u);
    HVX_Vector a1 = splat_u32(0x05060708u);
@@ -379,6 +441,7 @@ static uint64_t run_int8_add_fixed_kernel(int iterations, uint64_t *checksum)
    HVX_Vector b7 = splat_u32(0x08080808u);
 
    __asm__ volatile("" ::: "memory");
+   uint64_t start_us = HAP_perf_get_time_us();
    uint64_t start = read_cycles();
    for (int i = 0; i < iterations; ++i) {
       KEEP_VECTORS4(a0, a1, a2, a3);
@@ -405,8 +468,15 @@ static uint64_t run_int8_add_fixed_kernel(int iterations, uint64_t *checksum)
       acc7 = Q6_Vw_vadd_VwVw(acc7, prod7);
    }
    uint64_t end = read_cycles();
+   uint64_t end_us = HAP_perf_get_time_us();
+   timing[0] = start;
+   timing[1] = end;
+   timing[2] = start_us;
+   timing[3] = end_us;
    __asm__ volatile("" ::: "memory");
 
+   if (!verify_accumulators(3, iterations, acc0, acc1, acc2, acc3, acc4, acc5, acc6, acc7, checksum))
+      return UINT64_MAX;
    *checksum = checksum_accumulators(acc0, acc1, acc2, acc3, acc4, acc5,
                                      acc6, acc7);
    return elapsed_cycles(start, end);
@@ -453,38 +523,41 @@ int cdsp_peak_get_info(remote_handle64 handle, int *arch, int *hvx_bytes,
 }
 
 int cdsp_peak_bench_compute(remote_handle64 handle, int kernel, int iterations,
-                            uint64_t *cycles, uint64_t *checksum)
+                            uint64_t *cycles, uint64_t *checksum,
+                            uint64_t *timing, int timingLen)
 {
    (void)handle;
 
-   if (iterations <= 0)
+   if (!cycles || !checksum || !timing || timingLen != 4 || iterations <= 0)
       return AEE_EBADPARM;
 
    switch (kernel) {
    case CDSP_PEAK_KERNEL_FP32:
-      *cycles = run_fp32_kernel(iterations, checksum);
+      *cycles = run_fp32_kernel(iterations, checksum, timing);
       break;
    case CDSP_PEAK_KERNEL_FP16:
-      *cycles = run_fp16_kernel(iterations, checksum);
+      *cycles = run_fp16_kernel(iterations, checksum, timing);
       break;
    case CDSP_PEAK_KERNEL_INT8_FIXED:
-      *cycles = run_int8_fixed_kernel(iterations, checksum);
+      *cycles = run_int8_fixed_kernel(iterations, checksum, timing);
       break;
    case CDSP_PEAK_KERNEL_INT8_ADD_FIXED:
-      *cycles = run_int8_add_fixed_kernel(iterations, checksum);
+      *cycles = run_int8_add_fixed_kernel(iterations, checksum, timing);
       break;
    case CDSP_PEAK_KERNEL_QF16:
-      *cycles = run_qf16_kernel(iterations, checksum);
+      *cycles = run_qf16_kernel(iterations, checksum, timing);
       break;
    case CDSP_PEAK_KERNEL_QF32:
-      *cycles = run_qf32_kernel(iterations, checksum);
+      *cycles = run_qf32_kernel(iterations, checksum, timing);
       break;
    default:
       return AEE_EBADPARM;
    }
 
-   return AEE_SUCCESS;
+   return *cycles == UINT64_MAX ? AEE_EFAILED : AEE_SUCCESS;
 }
+
+#include "compute_workers.h"
 
 #define MEM_KIND_READ 0
 #define MEM_KIND_WRITE 1

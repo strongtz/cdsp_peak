@@ -5,7 +5,7 @@ endif()
 file(READ "${INPUT}" SKEL_SOURCE)
 string(REPLACE
     "libcdsp_peak_skel.so"
-    "libcdsp_peak_skel_${ARCH}.so"
+    "libcdsp_peak_skel_v4_${ARCH}.so"
     SKEL_SOURCE
     "${SKEL_SOURCE}"
 )

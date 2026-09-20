@@ -2,7 +2,7 @@
 
 #include "remote.idl"
 
-const string IDL_VERSION = "0.2.0";
+const string IDL_VERSION = "0.3.0";
 
 interface cdsp_peak : remote_handle64 {
    long get_info(rout long arch, rout long hvx_bytes,
@@ -16,7 +16,8 @@ interface cdsp_peak : remote_handle64 {
 
    long bench_compute(in long kernel, in long iterations,
                       rout unsigned long long cycles,
-                      rout unsigned long long checksum);
+                      rout unsigned long long checksum,
+                      rout sequence<unsigned long long> timing);
 
    long bench_mem_read(in sequence<uint8_t> src, in long repeats,
                        rout unsigned long long cycles,
@@ -86,5 +87,10 @@ interface cdsp_peak : remote_handle64 {
                        in long mode,
                        in long repeats,
                        rout unsigned long long cycles,
-                       rout unsigned long long checksum);
+                       rout unsigned long long checksum,
+                       rout unsigned long long dsp_us);
+   long bench_compute_parallel(in long kernel, in long iterations, in long workers,
+                                rout unsigned long long cycles,
+                                rout unsigned long long checksum,
+                                rout unsigned long long dsp_us);
 };

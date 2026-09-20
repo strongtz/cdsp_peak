@@ -6,6 +6,8 @@
 
 #include <hexagon_types.h>
 #include <hmx_hexagon_protos.h>
+#include <HAP_compute_res.h>
+#include <HAP_perf.h>
 
 #include "AEEStdErr.h"
 #include "cdsp_peak.h"
@@ -29,6 +31,7 @@
 #define CDSP_PEAK_HMX_INT8_UB_WDEEP_FULL_X64 17
 #define CDSP_PEAK_HMX_FP16_HF_X64 18
 #define CDSP_PEAK_HMX_INT4_UB_WN2X_FULL_X64 19
+#define CDSP_PEAK_HMX_INT8_UB_WDEEP_FULL_X256 20
 #define CDSP_PEAK_HMX_PROBE_RESOURCE 100
 #define CDSP_PEAK_HMX_PROBE_CACHED 101
 #define CDSP_PEAK_HMX_PROBE_LOCK 102
@@ -36,43 +39,6 @@
 #define CDSP_PEAK_HMX_ERR_BASE 0x7000
 #define CDSP_PEAK_HMX_ERR(step, err) \
    (CDSP_PEAK_HMX_ERR_BASE + ((step) << 8) + ((err) & 0xff))
-
-typedef struct __attribute__((aligned(8))) {
-   unsigned long long attributes[20];
-} compute_res_attr_t;
-
-extern int compute_resource_query_VTCM(unsigned int request,
-                                       unsigned int *vtcm_size,
-                                       void *unused0, void *unused1,
-                                       void *unused2) __attribute__((weak));
-extern int compute_resource_attr_init(compute_res_attr_t *attr)
-   __attribute__((weak));
-extern int compute_resource_attr_set_cache_mode(compute_res_attr_t *attr,
-                                                int cache_mode)
-   __attribute__((weak));
-extern int compute_resource_attr_set_vtcm_param_v2(compute_res_attr_t *attr,
-                                                   unsigned int vtcm_size,
-                                                   unsigned int page_size,
-                                                   unsigned int min_size)
-   __attribute__((weak));
-extern int compute_resource_attr_set_hmx_param(compute_res_attr_t *attr,
-                                               int enable_hmx)
-   __attribute__((weak));
-extern unsigned int compute_resource_acquire(compute_res_attr_t *attr,
-                                             unsigned int timeout_us)
-   __attribute__((weak));
-extern int compute_resource_acquire_cached(unsigned int rctx,
-                                           unsigned int timeout_us)
-   __attribute__((weak));
-extern int compute_resource_attr_get_vtcm_ptr_v2(compute_res_attr_t *attr,
-                                                 void **vtcm_ptr,
-                                                 unsigned int *vtcm_size)
-   __attribute__((weak));
-extern int compute_resource_release(unsigned int rctx) __attribute__((weak));
-extern int compute_resource_release_cached(unsigned int rctx)
-   __attribute__((weak));
-extern int compute_resource_hmx_lock(unsigned int rctx) __attribute__((weak));
-extern int compute_resource_hmx_unlock(unsigned int rctx) __attribute__((weak));
 
 struct hmx_resource {
    unsigned int rctx;
@@ -158,7 +124,11 @@ static int hmx_resource_acquire(struct hmx_resource *res,
 {
    compute_res_attr_t attr;
    unsigned int vtcm_available = 0;
-   unsigned int vtcm_size = (required_bytes + 4095u) & ~4095u;
+   /* CRM page sizes are powers of four, not arbitrary multiples of 4 KB.
+    * Request one contiguous page so each HMX operand stays in one mapping. */
+   unsigned int vtcm_size = 4096u;
+   while (vtcm_size < required_bytes && vtcm_size < 16u * 1024u * 1024u)
+      vtcm_size *= 4u;
    void *vtcm_ptr = NULL;
    int err;
 
@@ -176,7 +146,7 @@ static int hmx_resource_acquire(struct hmx_resource *res,
    if (err)
       return CDSP_PEAK_HMX_ERR(1, err);
 
-   err = compute_resource_attr_set_cache_mode(&attr, 1);
+   err = compute_resource_attr_set_cache_mode(&attr, use_cached);
    if (err)
       return CDSP_PEAK_HMX_ERR(2, err);
 
@@ -355,7 +325,7 @@ hmx_fp16_accumulate_hf(const uint8_t *activation, const uint8_t *weight)
 {
    const uint32_t limit = HMX_TILE_U16_BYTES - 1u;
 
-   Q6_activation_hf_mxmem_RR(hmx_addr(activation), limit);
+   Q6_activation_hf_mxmem_RR(hmx_addr(activation), 31u << 2);
    Q6_weight_hf_mxmem_RR(hmx_addr(weight), limit);
 }
 
@@ -437,8 +407,7 @@ hmx_int4_tile_ub_wn2x_full_x64(const uint8_t *activation,
    hmx_int4_accumulate_ub_wn2x_x16(activation, weight);
    hmx_int4_accumulate_ub_wn2x_x16(activation, weight);
    hmx_int4_accumulate_ub_wn2x_x16(activation, weight);
-   Q6_mxmem_AR_before_retain_sat_ub(output, 0);
-   Q6_mxmem_AR_after_sat_ub(output + HMX_TILE_U8_BYTES, 0);
+   Q6_mxmem_AR_after_sat_ub(output, 0);
    return AEE_SUCCESS;
 #else
    (void)activation;
@@ -475,8 +444,7 @@ hmx_int8_tile_ub_full_x16(const uint8_t *activation, const uint8_t *weight,
 {
    Q6_mxclracc();
    hmx_int8_accumulate_ub_x16(activation, weight);
-   Q6_mxmem_AR_before_retain_sat_ub(output, 0);
-   Q6_mxmem_AR_after_sat_ub(output + HMX_TILE_U8_BYTES, 0);
+   Q6_mxmem_AR_after_sat_ub(output, 0);
 }
 
 static __attribute__((noinline)) void
@@ -486,8 +454,7 @@ hmx_int8_tile_ub_full_x32(const uint8_t *activation, const uint8_t *weight,
    Q6_mxclracc();
    hmx_int8_accumulate_ub_x16(activation, weight);
    hmx_int8_accumulate_ub_x16(activation, weight);
-   Q6_mxmem_AR_before_retain_sat_ub(output, 0);
-   Q6_mxmem_AR_after_sat_ub(output + HMX_TILE_U8_BYTES, 0);
+   Q6_mxmem_AR_after_sat_ub(output, 0);
 }
 
 static __attribute__((noinline)) void
@@ -499,8 +466,7 @@ hmx_int8_tile_ub_full_x64(const uint8_t *activation, const uint8_t *weight,
    hmx_int8_accumulate_ub_x16(activation, weight);
    hmx_int8_accumulate_ub_x16(activation, weight);
    hmx_int8_accumulate_ub_x16(activation, weight);
-   Q6_mxmem_AR_before_retain_sat_ub(output, 0);
-   Q6_mxmem_AR_after_sat_ub(output + HMX_TILE_U8_BYTES, 0);
+   Q6_mxmem_AR_after_sat_ub(output, 0);
 }
 
 static __attribute__((noinline)) void
@@ -512,8 +478,23 @@ hmx_int8_tile_ub_wdeep_full_x64(const uint8_t *activation,
    hmx_int8_accumulate_ub_wdeep_x16(activation, weight);
    hmx_int8_accumulate_ub_wdeep_x16(activation, weight);
    hmx_int8_accumulate_ub_wdeep_x16(activation, weight);
-   Q6_mxmem_AR_before_retain_sat_ub(output, 0);
-   Q6_mxmem_AR_after_sat_ub(output + HMX_TILE_U8_BYTES, 0);
+   /* :deep consumes two 1 KB weight tiles: 64 output channels.
+    * Each after store converts, clears and swaps the primary accumulator.
+    * The second after therefore reads channels 32..63, not a duplicate tile.
+    * Host reference tests independently exercise both channel banks. */
+   Q6_mxmem_AR_after_sat_ub(output, 0);
+   Q6_mxmem_AR_after_sat_ub(output + 2048, 0);
+}
+
+static __attribute__((noinline)) void
+hmx_int8_tile_ub_wdeep_full_x256(const uint8_t *activation,
+                                 const uint8_t *weight, uint8_t *output)
+{
+   Q6_mxclracc();
+   for (int block = 0; block < 16; ++block)
+      hmx_int8_accumulate_ub_wdeep_x16(activation, weight);
+   Q6_mxmem_AR_after_sat_ub(output, 0);
+   Q6_mxmem_AR_after_sat_ub(output + 2048, 0);
 }
 
 static __attribute__((noinline)) int
@@ -551,7 +532,7 @@ int cdsp_peak_bench_hmx_int8(remote_handle64 handle,
                              const uint8_t *weight, int weightLen,
                              uint8_t *output, int outputLen,
                              int mode, int repeats,
-                             uint64_t *cycles, uint64_t *checksum)
+                             uint64_t *cycles, uint64_t *checksum, uint64_t *dsp_us)
 {
    int written_len;
    int is_probe = 0;
@@ -563,7 +544,7 @@ int cdsp_peak_bench_hmx_int8(remote_handle64 handle,
    uint8_t *vtcm_weight2;
    uint8_t *vtcm_bias;
    uint8_t *vtcm_output;
-   unsigned int activation_vtcm_len = HMX_TILE_U8_BYTES;
+   unsigned int activation_vtcm_len = 2048;
    unsigned int weight_vtcm_len = HMX_TILE_U8_BYTES;
    unsigned int required_vtcm;
    uintptr_t aligned_base;
@@ -571,9 +552,10 @@ int cdsp_peak_bench_hmx_int8(remote_handle64 handle,
    uint64_t overhead;
    uint64_t start;
    uint64_t end;
+   uint64_t start_us;
 
    (void)handle;
-   if (!activation || !weight || !output || !cycles || !checksum ||
+   if (!activation || !weight || !output || !cycles || !checksum || !dsp_us ||
        repeats <= 0)
       return AEE_EBADPARM;
 
@@ -581,21 +563,24 @@ int cdsp_peak_bench_hmx_int8(remote_handle64 handle,
    case CDSP_PEAK_HMX_INT8_UB:
    case CDSP_PEAK_HMX_INT8_CM_UB:
    case CDSP_PEAK_HMX_INT8_UB_X16:
-      written_len = HMX_TILE_U8_BYTES;
+      written_len = 2048;
       break;
    case CDSP_PEAK_HMX_INT8_UB_ADEEP32:
-      activation_vtcm_len = HMX_DEEP_TILES * HMX_TILE_U8_BYTES;
+      activation_vtcm_len = HMX_DEEP_TILES * 2048u;
       weight_vtcm_len = HMX_DEEP_TILES * HMX_TILE_U8_BYTES;
-      written_len = HMX_TILE_U8_BYTES;
+      written_len = 2048;
       break;
    case CDSP_PEAK_HMX_INT8_UB_FULL_X16:
    case CDSP_PEAK_HMX_INT8_UB_FULL_X32:
    case CDSP_PEAK_HMX_INT8_UB_FULL_X64:
-   case CDSP_PEAK_HMX_INT8_UB_WDEEP_FULL_X64:
-   case CDSP_PEAK_HMX_INT4_UB_WN2X_FULL_X64:
    case CDSP_PEAK_HMX_FP16_HF_X64:
       written_len = HMX_TILE_U16_BYTES;
       break;
+   case CDSP_PEAK_HMX_INT8_UB_WDEEP_FULL_X64:
+   case CDSP_PEAK_HMX_INT8_UB_WDEEP_FULL_X256:
+      written_len = 4096;
+      break;
+   case CDSP_PEAK_HMX_INT4_UB_WN2X_FULL_X64:
    case CDSP_PEAK_HMX_INT8_UH2X2_FULL_X64:
       written_len = HMX_TILE_U16_2X2_BYTES;
       break;
@@ -622,7 +607,8 @@ int cdsp_peak_bench_hmx_int8(remote_handle64 handle,
       return AEE_EBADPARM;
    }
 
-   if (mode == CDSP_PEAK_HMX_INT8_UB_WDEEP_FULL_X64)
+   if (mode == CDSP_PEAK_HMX_INT8_UB_WDEEP_FULL_X64 ||
+       mode == CDSP_PEAK_HMX_INT8_UB_WDEEP_FULL_X256)
       weight_vtcm_len = 2u * HMX_TILE_U8_BYTES;
    else if (mode == CDSP_PEAK_HMX_FP16_HF_X64) {
       activation_vtcm_len = HMX_TILE_U16_BYTES;
@@ -638,7 +624,7 @@ int cdsp_peak_bench_hmx_int8(remote_handle64 handle,
 
    required_vtcm = activation_vtcm_len + weight_vtcm_len +
                    HMX_TILE_U8_BYTES + HMX_BIAS_BYTES +
-                   (unsigned int)written_len + 128u;
+                   (unsigned int)written_len + 5u * 2048u;
 
    err = hmx_resource_acquire(&resource, required_vtcm, use_cached, use_lock);
    if (err)
@@ -655,36 +641,57 @@ int cdsp_peak_bench_hmx_int8(remote_handle64 handle,
       memset(output, 0, (size_t)written_len);
       memcpy(output, probe_words, sizeof(probe_words));
       *cycles = 0;
+      *dsp_us = 0;
       *checksum = checksum_hmx_output(output, written_len);
       hmx_resource_release(&resource);
       return AEE_SUCCESS;
    }
 
-   aligned_base = align_up_uintptr((uintptr_t)resource.vtcm, 128u);
-   if (aligned_base + required_vtcm >
+   aligned_base = align_up_uintptr((uintptr_t)resource.vtcm, 2048u);
+   if ((uintptr_t)resource.vtcm + required_vtcm >
        (uintptr_t)resource.vtcm + (uintptr_t)resource.vtcm_size) {
       hmx_resource_release(&resource);
       return AEE_ENOMEMORY;
    }
 
    vtcm_activation = (uint8_t *)aligned_base;
-   vtcm_weight = vtcm_activation + activation_vtcm_len;
-   vtcm_weight2 = vtcm_weight + weight_vtcm_len;
-   vtcm_bias = vtcm_weight2 + HMX_TILE_U8_BYTES;
-   vtcm_output = vtcm_bias + HMX_BIAS_BYTES;
+   vtcm_weight = (uint8_t *)align_up_uintptr((uintptr_t)vtcm_activation + activation_vtcm_len, 2048u);
+   vtcm_weight2 = (uint8_t *)align_up_uintptr((uintptr_t)vtcm_weight + weight_vtcm_len, 2048u);
+   vtcm_bias = (uint8_t *)align_up_uintptr((uintptr_t)vtcm_weight2 + HMX_TILE_U8_BYTES, 2048u);
+   vtcm_output = (uint8_t *)align_up_uintptr((uintptr_t)vtcm_bias + HMX_BIAS_BYTES, 2048u);
 
+   if ((uintptr_t)vtcm_output + (unsigned int)written_len + 2048u >
+       (uintptr_t)resource.vtcm + resource.vtcm_size) {
+      hmx_resource_release(&resource);
+      return AEE_ENOMEMORY;
+   }
+   memset(vtcm_output + written_len, 0xa5, 2048);
    memcpy(vtcm_activation, activation, activation_vtcm_len);
    memcpy(vtcm_weight, weight, weight_vtcm_len);
    memcpy(vtcm_weight2, weight, HMX_TILE_U8_BYTES);
-   if (mode == CDSP_PEAK_HMX_FP16_HF_X64)
-      hmx_init_fp16_scales(vtcm_bias);
-   else
-      memset(vtcm_bias, 0, HMX_BIAS_BYTES);
+   hmx_init_fp16_scales(vtcm_bias);
+   if (mode != CDSP_PEAK_HMX_FP16_HF_X64)
+      for (int c = 0; c < 32; ++c) {
+         /* Integer conversion has an implicit 1/512 factor. Scale by
+          * 512/burst to keep an all-one dot product at 32, without saturation.
+          * This encoding is checked against a host reference before timing. */
+         unsigned int shift = 0;
+         if (mode == CDSP_PEAK_HMX_INT8_UB_X16 ||
+             mode == CDSP_PEAK_HMX_INT8_UB_FULL_X16 ||
+             mode == CDSP_PEAK_HMX_INT8_UH_X16) shift = 4;
+         else if (mode == CDSP_PEAK_HMX_INT8_UB_FULL_X32) shift = 5;
+         else if (mode >= CDSP_PEAK_HMX_INT8_UB_FULL_X64 &&
+                  mode != CDSP_PEAK_HMX_INT8_UB_ADEEP32) shift = 6;
+         if (mode == CDSP_PEAK_HMX_INT8_UB_WDEEP_FULL_X256) shift = 8;
+         ((uint32_t *)vtcm_bias)[c] = 0x6000u - (shift << 10);
+      }
+   Q6_bias_mxmem2_A(vtcm_bias);
    memset(vtcm_output, 0, (size_t)written_len);
    memset(output, 0, (size_t)written_len);
 
    overhead = measure_timer_overhead_hmx();
    __asm__ volatile("" ::: "memory");
+   start_us = HAP_perf_get_time_us();
    start = read_cycles_hmx();
    for (int i = 0; i < repeats; ++i) {
       switch (mode) {
@@ -721,6 +728,9 @@ int cdsp_peak_bench_hmx_int8(remote_handle64 handle,
          hmx_int8_tile_ub_wdeep_full_x64(vtcm_activation, vtcm_weight,
                                          vtcm_output);
          break;
+      case CDSP_PEAK_HMX_INT8_UB_WDEEP_FULL_X256:
+         hmx_int8_tile_ub_wdeep_full_x256(vtcm_activation, vtcm_weight, vtcm_output);
+         break;
       case CDSP_PEAK_HMX_FP16_HF_X64:
          hmx_fp16_tile_hf_x64(vtcm_activation, vtcm_weight, vtcm_bias,
                               vtcm_output);
@@ -748,9 +758,23 @@ int cdsp_peak_bench_hmx_int8(remote_handle64 handle,
          break;
       }
    }
+   /* A scalar load from the final HMX output forces the VTCM write to be
+    * observed before ending the sample. Keep it inside both time intervals. */
+   unsigned int completion_offset = mode == CDSP_PEAK_HMX_INT8_UH2X2_FULL_X64 ? 4096u : 0u;
+   if (mode == CDSP_PEAK_HMX_INT8_UB_WDEEP_FULL_X64 ||
+       mode == CDSP_PEAK_HMX_INT8_UB_WDEEP_FULL_X256) completion_offset = 2048u;
+   (void)*(volatile uint8_t *)(vtcm_output + completion_offset);
+   __asm__ volatile("" ::: "memory");
    end = read_cycles_hmx();
+   *dsp_us = HAP_perf_get_time_us() - start_us;
    __asm__ volatile("" ::: "memory");
 
+   for (unsigned int j = 0; j < 2048; ++j) {
+      if (vtcm_output[written_len + j] != 0xa5) {
+         hmx_resource_release(&resource);
+         return AEE_EFAILED;
+      }
+   }
    *cycles = elapsed_cycles_hmx(start, end, overhead);
    memcpy(output, vtcm_output, (size_t)written_len);
    *checksum = checksum_hmx_output(output, written_len);

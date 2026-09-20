@@ -118,7 +118,7 @@ foreach (ARCH IN LISTS CDSP_PEAK_DSP_ARCHES)
     set(HMX_OBJ "${DSP_DIR}/cdsp_peak_hmx.o")
     set(QURT_PMU_OBJ "${DSP_DIR}/qurt_pmu.o")
     set(QURT_UDMA_OBJ "${DSP_DIR}/qurt_user_dma.o")
-    set(SKEL_SO "${DSP_DIR}/libcdsp_peak_skel_v3_${ARCH}.so")
+    set(SKEL_SO "${DSP_DIR}/libcdsp_peak_skel_v4_${ARCH}.so")
     set(QURT_LIB "${CDSP_PEAK_SDK_ROOT}/rtos/qurt/compute${ARCH}/lib/pic/libqurt.a")
 
     set(DSP_COMMON_FLAGS
@@ -156,7 +156,9 @@ foreach (ARCH IN LISTS CDSP_PEAK_DSP_ARCHES)
     add_custom_command(
         OUTPUT "${IMP_OBJ}"
         COMMAND "${HEXAGON_CC}" ${DSP_COMMON_FLAGS} -c "${CMAKE_CURRENT_SOURCE_DIR}/dsp/cdsp_peak_imp.c" -o "${IMP_OBJ}"
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/dsp/cdsp_peak_imp.c" "${GEN_HEADER}"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/dsp/cdsp_peak_imp.c"
+                "${CMAKE_CURRENT_SOURCE_DIR}/dsp/compute_validation.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/dsp/compute_workers.h" "${GEN_HEADER}"
         VERBATIM
     )
     add_custom_command(
@@ -193,7 +195,7 @@ foreach (ARCH IN LISTS CDSP_PEAK_DSP_ARCHES)
             -Wl,--wrap=free
             -Wl,--wrap=realloc
             -Wl,--wrap=memalign
-            -Wl,-soname,libcdsp_peak_skel_v3_${ARCH}.so
+            -Wl,-soname,libcdsp_peak_skel_v4_${ARCH}.so
             -o "${SKEL_SO}"
             "${SKEL_OBJ}" "${IMP_OBJ}" "${POWER_OBJ}" "${HMX_OBJ}"
             "${QURT_PMU_OBJ}" "${QURT_UDMA_OBJ}"

@@ -26,8 +26,8 @@ GEN_OUTPUTS := $(GEN_DIR)/cdsp_peak.h $(GEN_DIR)/cdsp_peak_stub.c \
 define DSP_ARCH_VARS
 DSP_DIR_$(1) := build/dsp/$(1)
 GEN_SKEL_C_$(1) := $$(GEN_DIR)/cdsp_peak_skel_$(1).c
-DSP_SKEL_SO_$(1) := $$(DSP_DIR_$(1))/libcdsp_peak_skel_$(1).so
-DSP_RUN_SKEL_SO_$(1) := $$(DSP_RUN_DIR)/libcdsp_peak_skel_$(1).so
+DSP_SKEL_SO_$(1) := $$(DSP_DIR_$(1))/libcdsp_peak_skel_v4_$(1).so
+DSP_RUN_SKEL_SO_$(1) := $$(DSP_RUN_DIR)/libcdsp_peak_skel_v4_$(1).so
 endef
 
 $(foreach arch,$(DSP_ARCHES),$(eval $(call DSP_ARCH_VARS,$(arch))))
@@ -85,7 +85,7 @@ DSP_CFLAGS_$(1) := $$(DSP_CFLAGS_COMMON) -DCDSP_PEAK_ARCH=$(patsubst v%,%,$(1)) 
 	-mhvx=$(1) -mhvx-ieee-fp
 DSP_HMX_CFLAGS_$(1) := $$(DSP_CFLAGS_$(1)) -mhmx
 DSP_LDFLAGS_$(1) := -m$(1) -mcpu=hexagon$(1) -mhvx=$(1) -mhvx-ieee-fp \
-	$$(DSP_LDFLAGS_COMMON) -Wl,-soname,libcdsp_peak_skel_$(1).so
+	$$(DSP_LDFLAGS_COMMON) -Wl,-soname,libcdsp_peak_skel_v4_$(1).so
 endef
 
 $(foreach arch,$(DSP_ARCHES),$(eval $(call DSP_FLAG_VARS,$(arch))))
@@ -107,7 +107,7 @@ $(GEN_STAMP): $(IDL) $(QAIC)
 $(GEN_OUTPUTS): $(GEN_STAMP)
 
 $(GEN_DIR)/cdsp_peak_skel_%.c: $(GEN_STAMP) $(GEN_DIR)/cdsp_peak_skel.c
-	sed -e 's#libcdsp_peak_skel\.so#libcdsp_peak_skel_$*.so#g' \
+	sed -e 's#libcdsp_peak_skel\.so#libcdsp_peak_skel_v4_$*.so#g' \
 		-e 's#cdsp_peak_skel_handle_invoke_uri\[[0-9][0-9]*+1\]#cdsp_peak_skel_handle_invoke_uri[]#' \
 		$(GEN_DIR)/cdsp_peak_skel.c > $@
 
@@ -120,7 +120,7 @@ $(HOST_DIR)/cdsp_peak_stub.o: $(GEN_STAMP) $(GEN_DIR)/cdsp_peak_stub.c | $(HOST_
 $(HOST_STUB_SO): $(HOST_DIR)/cdsp_peak_stub.o
 	$(CLANG) $(HOST_LDFLAGS) -shared -Wl,-soname,libcdsp_peak_stub.so -o $@ $^ -lcdsprpc
 
-$(HOST_DIR)/cdsp_peak.o: host/cdsp_peak.c $(GEN_STAMP) | $(HOST_DIR)
+$(HOST_DIR)/cdsp_peak.o: host/cdsp_peak.c host/compute_validation.h $(GEN_STAMP) | $(HOST_DIR)
 	$(CLANG) $(HOST_CFLAGS) -c host/cdsp_peak.c -o $@
 
 $(HOST_TEST): $(HOST_DIR)/cdsp_peak.o $(HOST_STUB_SO)
@@ -153,7 +153,7 @@ $(ANDROID_STUB_SO): $(ANDROID_DIR)/cdsp_peak_stub.o $(ANDROID_SYSROOT_STAMP)
 		-Wl,-soname,libcdsp_peak_stub.so \
 		-o $@ $(ANDROID_DIR)/cdsp_peak_stub.o $(ANDROID_LDLIBS)
 
-$(ANDROID_DIR)/cdsp_peak.o: host/cdsp_peak.c $(GEN_STAMP) | $(ANDROID_DIR)
+$(ANDROID_DIR)/cdsp_peak.o: host/cdsp_peak.c host/compute_validation.h $(GEN_STAMP) | $(ANDROID_DIR)
 	$(CLANG) $(ANDROID_CFLAGS) -c host/cdsp_peak.c -o $@
 
 $(ANDROID_TEST): $(ANDROID_DIR)/android_crt.o $(ANDROID_DIR)/cdsp_peak.o $(ANDROID_STUB_SO) $(ANDROID_SYSROOT_STAMP)
@@ -167,7 +167,7 @@ define DSP_ARCH_RULES
 $$(DSP_DIR_$(1))/cdsp_peak_skel.o: $$(GEN_SKEL_C_$(1)) | $$(DSP_DIR_$(1))
 	$$(HEXAGON_CC) $$(DSP_CFLAGS_$(1)) -c $$(GEN_SKEL_C_$(1)) -o $$@
 
-$$(DSP_DIR_$(1))/cdsp_peak_imp.o: dsp/cdsp_peak_imp.c $$(GEN_STAMP) | $$(DSP_DIR_$(1))
+$$(DSP_DIR_$(1))/cdsp_peak_imp.o: dsp/cdsp_peak_imp.c dsp/compute_validation.h dsp/compute_workers.h $$(GEN_STAMP) | $$(DSP_DIR_$(1))
 	$$(HEXAGON_CC) $$(DSP_CFLAGS_$(1)) -c dsp/cdsp_peak_imp.c -o $$@
 
 $$(DSP_DIR_$(1))/cdsp_peak_power.o: dsp/cdsp_peak_power.c $$(GEN_STAMP) | $$(DSP_DIR_$(1))

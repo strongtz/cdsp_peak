@@ -38,6 +38,7 @@
 #define HMX_INT8_UB_WDEEP_FULL_X64 17
 #define HMX_FP16_HF_X64 18
 #define HMX_INT4_UB_WN2X_FULL_X64 19
+#define HMX_INT8_UB_WDEEP_FULL_X256 20
 #define HMX_PROBE_RESOURCE 100
 #define HMX_PROBE_CACHED 101
 #define HMX_PROBE_LOCK 102
@@ -75,8 +76,8 @@
 #define MEM_FLAG_DMA_BYPASS 0x8
 
 #define CDSP_PEAK_SKEL_URI_FORMAT \
-   "file:///libcdsp_peak_skel_v3_%s.so?cdsp_peak_skel_handle_invoke" \
-   "&_modver=1.0&_idlver=0.2.0"
+   "file:///libcdsp_peak_skel_v4_%s.so?cdsp_peak_skel_handle_invoke" \
+   "&_modver=1.0&_idlver=0.3.0"
 
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #define ITERATION_GROUP_NONE 0
@@ -94,6 +95,7 @@ struct options {
    int unsigned_pd;
    int reset;
    int min_ms;
+   int samples;
    int iterations;
    int threads;
    int threads_auto;
@@ -126,6 +128,8 @@ struct bench_result {
    uint64_t checksum;
    double elapsed_ms;
    uint64_t dsp_us;
+   uint64_t dsp_us_min, dsp_us_max;
+   int samples;
    uint64_t axi_read_bytes;
    uint64_t axi_write_bytes;
    uint64_t logical_bytes;
@@ -174,49 +178,23 @@ static const struct mem_scenario mem_scenarios[] = {
 };
 
 static const struct hmx_scenario hmx_scenarios[] = {
-   {"hmx-resource", HMX_PROBE_RESOURCE, "probe", 0.0, 1,
-    HMX_TILE_U8_BYTES, HMX_TILE_U8_BYTES, 16, 1, 0},
-   {"hmx-cached", HMX_PROBE_CACHED, "probe", 0.0, 1,
-    HMX_TILE_U8_BYTES, HMX_TILE_U8_BYTES, 16, 1, 0},
-   {"hmx-lock", HMX_PROBE_LOCK, "probe", 0.0, 1,
-    HMX_TILE_U8_BYTES, HMX_TILE_U8_BYTES, 16, 1, 0},
-   {"hmx-int8-ub", HMX_INT8_UB, "GIOPS", 32.0 * 32.0 * 32.0 * 2.0, 1,
-    HMX_TILE_U8_BYTES, HMX_TILE_U8_BYTES, HMX_TILE_U8_BYTES, 1, 0},
-   {"hmx-int8-cm-ub", HMX_INT8_CM_UB, "GIOPS", 32.0 * 32.0 * 32.0 * 2.0,
-    1, HMX_TILE_U8_BYTES, HMX_TILE_U8_BYTES, HMX_TILE_U8_BYTES, 1, 0},
-   {"hmx-int8-uh", HMX_INT8_UH, "GIOPS", 32.0 * 32.0 * 32.0 * 2.0, 1,
-    HMX_TILE_U8_BYTES, HMX_TILE_U8_BYTES, HMX_OUTPUT_BYTES, 1, 0},
-   {"hmx-int8-ub-x16", HMX_INT8_UB_X16, "GIOPS",
-    16.0 * 32.0 * 32.0 * 32.0 * 2.0, 1,
-    HMX_TILE_U8_BYTES, HMX_TILE_U8_BYTES, HMX_TILE_U8_BYTES, 1, 0},
-   {"hmx-int8-uh-x16", HMX_INT8_UH_X16, "GIOPS",
-    16.0 * 32.0 * 32.0 * 32.0 * 2.0, 1,
-    HMX_TILE_U8_BYTES, HMX_TILE_U8_BYTES, HMX_OUTPUT_BYTES, 1, 0},
-   {"hmx-int8-ub-full-x16", HMX_INT8_UB_FULL_X16, "GIOPS",
-    16.0 * 32.0 * 64.0 * 32.0 * 2.0, 1,
-    HMX_TILE_U8_BYTES, HMX_TILE_U8_BYTES, HMX_OUTPUT_BYTES, 1, 0},
-   {"hmx-int8-ub-full-x32", HMX_INT8_UB_FULL_X32, "GIOPS",
-    32.0 * 32.0 * 64.0 * 32.0 * 2.0, 1,
-    HMX_TILE_U8_BYTES, HMX_TILE_U8_BYTES, HMX_OUTPUT_BYTES, 1, 0},
-   {"hmx-int8-ub-full-x64", HMX_INT8_UB_FULL_X64, "GIOPS",
-    64.0 * 32.0 * 64.0 * 32.0 * 2.0, 1,
-    HMX_TILE_U8_BYTES, HMX_TILE_U8_BYTES, HMX_OUTPUT_BYTES, 1, 0},
-   {"hmx-int8-uh2x2-full-x64", HMX_INT8_UH2X2_FULL_X64, "GIOPS",
-    64.0 * 32.0 * 128.0 * 32.0 * 2.0, 1,
-    HMX_TILE_U8_BYTES, HMX_TILE_U8_BYTES, HMX_OUTPUT_2X2_BYTES, 1, 69},
-   {"hmx-int8-ub-adeep32", HMX_INT8_UB_ADEEP32, "GIOPS",
-    (double)HMX_DEEP_TILES * 32.0 * 32.0 * 32.0 * 2.0, 1,
-    HMX_DEEP_TILES * HMX_TILE_U8_BYTES,
-    HMX_DEEP_TILES * HMX_TILE_U8_BYTES, HMX_TILE_U8_BYTES, 1, 0},
-   {"hmx-int8-ub-wdeep-full-x64", HMX_INT8_UB_WDEEP_FULL_X64, "GIOPS",
-    64.0 * 32.0 * 64.0 * 32.0 * 2.0, 1,
-    HMX_TILE_U8_BYTES, 2 * HMX_TILE_U8_BYTES, HMX_OUTPUT_BYTES, 1, 0},
-   {"hmx-fp16-hf-x64", HMX_FP16_HF_X64, "GFLOPS",
-    64.0 * 32.0 * 32.0 * 32.0 * 2.0, 1,
-    HMX_TILE_U16_BYTES, HMX_TILE_U16_BYTES, HMX_TILE_U16_BYTES, 1, 0},
-   {"hmx-int4-ub-wn2x-full-x64", HMX_INT4_UB_WN2X_FULL_X64, "GIOPS",
-    64.0 * 32.0 * 128.0 * 32.0 * 2.0, 1,
-    HMX_TILE_U8_BYTES, HMX_TILE_U8_BYTES, HMX_OUTPUT_BYTES, 1, 73},
+   {"hmx-resource", HMX_PROBE_RESOURCE, "probe", 0.0, 1, 2048, 1024, 16, 1, 0},
+   {"hmx-cached", HMX_PROBE_CACHED, "probe", 0.0, 1, 2048, 1024, 16, 1, 0},
+   {"hmx-lock", HMX_PROBE_LOCK, "probe", 0.0, 1, 2048, 1024, 16, 1, 0},
+   {"hmx-int8-ub", HMX_INT8_UB, "GIOPS", 131072.0, 1, 2048, 1024, 2048, 1, 0},
+   {"hmx-int8-cm-ub", HMX_INT8_CM_UB, "probe", 0.0, 1, 2048, 1024, 2048, 1, 0},
+   {"hmx-int8-uh", HMX_INT8_UH, "probe", 0.0, 1, 2048, 1024, 2048, 1, 0},
+   {"hmx-int8-ub-x16", HMX_INT8_UB_X16, "GIOPS", 2097152.0, 1, 2048, 1024, 2048, 1, 0},
+   {"hmx-int8-uh-x16", HMX_INT8_UH_X16, "probe", 0.0, 1, 2048, 1024, 2048, 1, 0},
+   {"hmx-int8-ub-full-x16", HMX_INT8_UB_FULL_X16, "GIOPS", 2097152.0, 1, 2048, 1024, 2048, 1, 0},
+   {"hmx-int8-ub-full-x32", HMX_INT8_UB_FULL_X32, "GIOPS", 4194304.0, 1, 2048, 1024, 2048, 1, 0},
+   {"hmx-int8-ub-full-x64", HMX_INT8_UB_FULL_X64, "GIOPS", 8388608.0, 1, 2048, 1024, 2048, 1, 0},
+   {"hmx-int8-uh2x2-full-x64", HMX_INT8_UH2X2_FULL_X64, "probe", 0.0, 1, 2048, 1024, 8192, 1, 69},
+   {"hmx-int8-ub-adeep32", HMX_INT8_UB_ADEEP32, "probe", 0.0, 1, 65536, 32768, 2048, 1, 0},
+   {"hmx-int8-ub-wdeep-full-x64", HMX_INT8_UB_WDEEP_FULL_X64, "GIOPS", 16777216.0, 1, 2048, 2048, 4096, 1, 0},
+   {"hmx-int8-ub-wdeep-full-x256", HMX_INT8_UB_WDEEP_FULL_X256, "GIOPS", 67108864.0, 1, 2048, 2048, 4096, 1, 0},
+   {"hmx-fp16-hf-x64", HMX_FP16_HF_X64, "GFLOPS", 4194304.0, 1, 2048, 2048, 2048, 1, 0},
+   {"hmx-int4-ub-wn2x-full-x64", HMX_INT4_UB_WN2X_FULL_X64, "probe", 0.0, 1, 2048, 1024, 8192, 1, 73},
 };
 
 static double now_ms(void)
@@ -416,12 +394,12 @@ static int executable_dir(char *dir, size_t dir_size)
 static bool executable_dir_has_skel(const char *dir)
 {
    static const char *skel_names[] = {
-      "libcdsp_peak_skel_v3_v68.so",
-      "libcdsp_peak_skel_v3_v69.so",
-      "libcdsp_peak_skel_v3_v73.so",
-      "libcdsp_peak_skel_v3_v75.so",
-      "libcdsp_peak_skel_v3_v79.so",
-      "libcdsp_peak_skel_v3_v81.so",
+      "libcdsp_peak_skel_v4_v68.so",
+      "libcdsp_peak_skel_v4_v69.so",
+      "libcdsp_peak_skel_v4_v73.so",
+      "libcdsp_peak_skel_v4_v75.so",
+      "libcdsp_peak_skel_v4_v79.so",
+      "libcdsp_peak_skel_v4_v81.so",
    };
    char path[PATH_MAX];
    size_t i;
@@ -542,7 +520,7 @@ static void usage(const char *prog)
           "          [--pmu on|off] [--autotune]\n"
           "          [--domain N] [--unsigned-pd 0|1|optional]"
           " [--power none|max]\n"
-          "          [--reset]\n\n"
+          "          [--samples 1..31 (compute/HMX, default 5)] [--reset]\n\n"
           "Scenarios: rpc-null, fp32-vmuladd, fp16-vmpyacc,\n"
           "           qf16-vmpyadd, qf32-vmpyadd,\n"
           "           int8-vrmpyacc, int8-vrmpy-add,\n"
@@ -553,7 +531,7 @@ static void usage(const char *prog)
           " hmx-int8-ub-full-x16, hmx-int8-ub-full-x32,"
           " hmx-int8-ub-full-x64, hmx-int8-uh2x2-full-x64,\n"
           "           hmx-int8-ub-adeep32, hmx-int8-ub-wdeep-full-x64,\n"
-          "           hmx-fp16-hf-x64, hmx-int4-ub-wn2x-full-x64\n"
+          "           hmx-int8-ub-wdeep-full-x256, hmx-fp16-hf-x64, hmx-int4-ub-wn2x-full-x64\n"
           "Default thread count is HVX_SUPPORT_128B, falling back to 1.\n"
           "Default power mode is max: compute client, DCVS max, HVX on, HMX on.\n",
           prog);
@@ -650,6 +628,7 @@ static void parse_options(int argc, char **argv, struct options *opt)
    opt->unsigned_pd = UNSIGNED_PD_REQUIRED;
    opt->reset = 0;
    opt->min_ms = 500;
+   opt->samples = 5;
    opt->iterations = 0;
    opt->threads = 0;
    opt->threads_auto = 1;
@@ -673,6 +652,8 @@ static void parse_options(int argc, char **argv, struct options *opt)
          opt->size_mib = parse_size_arg(argv[++i], "--size-mib");
       } else if (!strcmp(argv[i], "--min-ms") && i + 1 < argc) {
          opt->min_ms = parse_int_arg(argv[++i], "--min-ms");
+      } else if (!strcmp(argv[i], "--samples") && i + 1 < argc) {
+         opt->samples = parse_int_arg(argv[++i], "--samples");
       } else if (!strcmp(argv[i], "--iterations") && i + 1 < argc) {
          opt->iterations = parse_int_arg(argv[++i], "--iterations");
       } else if (!strcmp(argv[i], "--threads") && i + 1 < argc) {
@@ -715,6 +696,10 @@ static void parse_options(int argc, char **argv, struct options *opt)
       }
    }
 
+   if (opt->samples < 1 || opt->samples > 31) {
+      fprintf(stderr, "--samples must be in 1..31\n");
+      exit(2);
+   }
    if (opt->min_ms <= 0)
       opt->min_ms = 1;
    if (opt->iterations < 0)
@@ -805,15 +790,6 @@ struct rpc_thread_arg {
    uint64_t checksum;
 };
 
-struct compute_thread_arg {
-   remote_handle64 handle;
-   const struct compute_scenario *scenario;
-   int iterations;
-   int err;
-   uint64_t cycles;
-   uint64_t checksum;
-};
-
 static void *rpc_thread_main(void *data)
 {
    struct rpc_thread_arg *arg = (struct rpc_thread_arg *)data;
@@ -832,16 +808,6 @@ static void *rpc_thread_main(void *data)
    }
 
    arg->checksum = current_cycles ^ overhead ^ (uint64_t)hvx_bytes;
-   return NULL;
-}
-
-static void *compute_thread_main(void *data)
-{
-   struct compute_thread_arg *arg = (struct compute_thread_arg *)data;
-
-   arg->err = cdsp_peak_bench_compute(arg->handle, arg->scenario->kernel,
-                                      arg->iterations, &arg->cycles,
-                                      &arg->checksum);
    return NULL;
 }
 
@@ -931,64 +897,59 @@ static int measure_compute_threads(const remote_handle64 *handles, int nthreads,
                                    const struct compute_scenario *scenario,
                                    int iterations, struct bench_result *result)
 {
-   struct compute_thread_arg *args =
-      (struct compute_thread_arg *)calloc((size_t)nthreads, sizeof(*args));
-   pthread_t *threads = NULL;
-   int err = 0;
-   int created = 0;
-   double start;
-
-   if (!args)
-      return -ENOMEM;
-   if (nthreads > 1) {
-      threads = (pthread_t *)calloc((size_t)nthreads, sizeof(*threads));
-      if (!threads) {
-         free(args);
-         return -ENOMEM;
-      }
-   }
-
-   for (int i = 0; i < nthreads; ++i) {
-      args[i].handle = handles[i];
-      args[i].scenario = scenario;
-      args[i].iterations = iterations;
-   }
-
-   start = now_ms();
-   if (nthreads == 1) {
-      compute_thread_main(&args[0]);
-   } else {
-      for (int i = 0; i < nthreads; ++i) {
-         err = pthread_create(&threads[i], NULL, compute_thread_main, &args[i]);
-         if (err)
-            break;
-         ++created;
-      }
-      for (int i = 0; i < created; ++i)
-         pthread_join(threads[i], NULL);
-   }
+   double start = now_ms();
+   int err = cdsp_peak_bench_compute_parallel(handles[0], scenario->kernel, iterations, nthreads,
+                                              &result->cycles, &result->checksum, &result->dsp_us);
    result->elapsed_ms = now_ms() - start;
-
    result->count = (uint64_t)iterations * (uint64_t)nthreads;
-   result->cycles = 0;
-   result->checksum = 0xcbf29ce484222325ULL;
+   return err;
+}
 
-   if (!err) {
-      for (int i = 0; i < nthreads; ++i) {
-         if (args[i].err) {
-            err = args[i].err;
-            break;
-         }
-         if (args[i].cycles > result->cycles)
-            result->cycles = args[i].cycles;
-         result->checksum = mix_checksum(result->checksum, args[i].checksum,
-                                         (uint64_t)i);
+static void median_sample(struct bench_result *samples, int count, struct bench_result *result)
+{
+   for (int i = 1; i < count; ++i) {
+      struct bench_result value = samples[i];
+      int j = i;
+      while (j > 0 && (value.dsp_us ? samples[j-1].dsp_us > value.dsp_us :
+                                     samples[j-1].elapsed_ms > value.elapsed_ms)) {
+         samples[j] = samples[j-1];
+         --j;
+      }
+      samples[j] = value;
+   }
+   *result = samples[count / 2];
+   result->samples = count;
+   result->dsp_us_min = samples[0].dsp_us;
+   result->dsp_us_max = samples[count-1].dsp_us;
+}
+
+static int sample_compute(const remote_handle64 *handles, const struct options *opt,
+                           const struct compute_scenario *scenario, int iterations,
+                           struct bench_result *result)
+{
+   struct bench_result samples[31] = {0};
+   for (int i = 0; i < opt->samples; ++i) {
+      int err = measure_compute_threads(handles, opt->threads, scenario, iterations, &samples[i]);
+      if (err) return err;
+      if (i && samples[i].checksum != samples[0].checksum) return -EIO;
+   }
+   median_sample(samples, opt->samples, result);
+   return 0;
+}
+
+static int validate_compute_reference(remote_handle64 handle, const struct compute_scenario *scenario)
+{
+   const int counts[] = {1, 2, 17};
+   for (unsigned int i = 0; i < ARRAY_SIZE(counts); ++i) {
+      uint64_t cycles = 0, checksum = 0, timing[4] = {0};
+      int err = cdsp_peak_bench_compute(handle, scenario->kernel, counts[i], &cycles, &checksum, timing, 4);
+      if (err) {
+         fprintf(stderr, "%s scalar reference failed at iterations=%d: 0x%x\n", scenario->name, counts[i], err);
+         return err;
       }
    }
-
-   free(threads);
-   free(args);
-   return err;
+   printf("  validation %s: PASS scalar-reference iterations=1,2,17; timed-output-checked\n", scenario->name);
+   return 0;
 }
 
 static void print_compute_result(const struct compute_scenario *scenario,
@@ -998,6 +959,11 @@ static void print_compute_result(const struct compute_scenario *scenario,
    double score = ops / (result->elapsed_ms / 1000.0) / 1.0e9;
    double ops_per_cycle = result->cycles ? ops / (double)result->cycles : 0.0;
 
+   printf("  compute-detail dsp_ms=%.3f dsp_ms_range=%.3f..%.3f samples=%d"
+          " host_score=%.3f %s timing=gated-dsp-workers timing_valid=%d\n",
+          result->dsp_us / 1000.0, result->dsp_us_min / 1000.0, result->dsp_us_max / 1000.0,
+          result->samples, score, scenario->unit, result->dsp_us >= 1000);
+   score = result->dsp_us >= 1000 ? ops / (double)result->dsp_us / 1000.0 : NAN;
    print_row(scenario->name, nthreads, result->count, result->elapsed_ms,
              result->cycles, ops_per_cycle, score, scenario->unit,
              result->checksum);
@@ -1010,18 +976,22 @@ static int run_compute(const remote_handle64 *handles, const struct options *opt
    int err;
    struct bench_result result = {0};
 
+   err = validate_compute_reference(handles[0], scenario);
+   if (err) return err;
    for (;;) {
       err = measure_compute_threads(handles, opt->threads, scenario, iterations,
                                     &result);
       if (err)
          return err;
 
-      if (opt->iterations > 0 || result.elapsed_ms >= (double)opt->min_ms ||
+      if (opt->iterations > 0 || result.dsp_us >= (uint64_t)opt->min_ms * 1000u ||
           iterations > MAX_COMPUTE_ITERATIONS)
          break;
       iterations *= 2;
    }
 
+   err = sample_compute(handles, opt, scenario, iterations, &result);
+   if (err) return err;
    print_compute_result(scenario, opt->threads, &result);
    return 0;
 }
@@ -1071,8 +1041,8 @@ static int run_compute_group(const remote_handle64 *handles,
                                        &results[i]);
          if (err)
             return err;
-         if (results[i].elapsed_ms < min_elapsed)
-            min_elapsed = results[i].elapsed_ms;
+         if ((results[i].dsp_us / 1000.0) < min_elapsed)
+            min_elapsed = (results[i].dsp_us / 1000.0);
          ++measured;
       }
 
@@ -1087,11 +1057,17 @@ static int run_compute_group(const remote_handle64 *handles,
          continue;
       if (!scenario_enabled(opt, compute_scenarios[i].name))
          continue;
+      err = validate_compute_reference(handles[0], &compute_scenarios[i]);
+      if (err) return err;
+      err = sample_compute(handles, opt, &compute_scenarios[i], iterations, &results[i]);
+      if (err) return err;
       print_compute_result(&compute_scenarios[i], opt->threads, &results[i]);
    }
 
    return 0;
 }
+
+#include "compute_validation.h"
 
 static void fill_hmx_fp16_tile(uint8_t *data, size_t bytes)
 {
@@ -1110,51 +1086,76 @@ static void fill_hmx_inputs(int mode, uint8_t *activation, uint8_t *weight,
       fill_hmx_fp16_tile(weight, weight_bytes);
    } else {
       memset(activation, 1, activation_bytes);
-      memset(weight, 1, weight_bytes);
+      memset(weight, mode == HMX_INT4_UB_WN2X_FULL_X64 ? 0x11 : 1, weight_bytes);
    }
    memset(output, 0, output_bytes);
 }
 
+static int measure_hmx(remote_handle64 handle, const struct hmx_scenario *scenario,
+                        uint8_t *activation, uint8_t *weight, uint8_t *output,
+                        int repeats, struct bench_result *result)
+{
+   fill_hmx_inputs(scenario->mode, activation, weight, output,
+                   scenario->activation_bytes, scenario->weight_bytes, scenario->output_bytes);
+   double start = now_ms();
+   int err = cdsp_peak_bench_hmx_int8(handle, activation, (int)scenario->activation_bytes,
+                                      weight, (int)scenario->weight_bytes, output, (int)scenario->output_bytes,
+                                      scenario->mode, repeats, &result->cycles, &result->checksum, &result->dsp_us);
+   result->elapsed_ms = now_ms() - start;
+   result->count = (uint64_t)repeats;
+   if (err) return err;
+   return validate_hmx_sample(scenario, output);
+}
+
 static int run_hmx_int8(remote_handle64 handle, const struct options *opt,
                         const struct hmx_scenario *scenario,
-                        uint8_t *activation, uint8_t *weight,
-                        uint8_t *output)
+                        uint8_t *activation, uint8_t *weight, uint8_t *output)
 {
    int repeats = opt->iterations > 0 ? opt->iterations : scenario->start_repeats;
-   int err;
-   struct bench_result result = {0};
-
+   struct bench_result result = {0}, samples[31] = {0};
+   int err = validate_hmx_reference(handle, scenario, activation, weight, output);
+   if (err) return err;
+   int resource = scenario->mode >= HMX_PROBE_RESOURCE;
    for (;;) {
-      fill_hmx_inputs(scenario->mode, activation, weight, output,
-                      scenario->activation_bytes, scenario->weight_bytes,
-                      scenario->output_bytes);
-
-      double start = now_ms();
-      err = cdsp_peak_bench_hmx_int8(handle, activation,
-                                     (int)scenario->activation_bytes,
-                                     weight, (int)scenario->weight_bytes,
-                                     output, (int)scenario->output_bytes,
-                                     scenario->mode, repeats,
-                                     &result.cycles, &result.checksum);
-      result.elapsed_ms = now_ms() - start;
-      result.count = (uint64_t)repeats;
-
-      if (err)
-         return err;
-      if (scenario->ops_per_repeat == 0.0 || opt->iterations > 0 ||
-          result.elapsed_ms >= (double)opt->min_ms ||
-          repeats >= MAX_HMX_REPEATS)
-         break;
+      err = measure_hmx(handle, scenario, activation, weight, output, repeats, &result);
+      if (err) return err;
+      if (resource || opt->iterations > 0 || result.dsp_us >= (uint64_t)opt->min_ms * 1000u ||
+          repeats >= MAX_HMX_REPEATS) break;
       repeats *= 2;
    }
-
+   for (int i = 0; i < opt->samples; ++i) {
+      err = measure_hmx(handle, scenario, activation, weight, output, repeats, &samples[i]);
+      if (err) return err;
+      if (i && scenario->ops_per_repeat && samples[i].checksum != samples[0].checksum) return -EIO;
+   }
+   median_sample(samples, opt->samples, &result);
+   if (resource) {
+      print_row(scenario->name, 1, 1, result.elapsed_ms, 0, 0,
+                result.elapsed_ms * 1000.0, "us/call", result.checksum);
+      return 0;
+   }
+   printf("  hmx-detail dsp_ms=%.3f dsp_ms_range=%.3f..%.3f samples=%d verified=%d timing_valid=%d\n",
+          result.dsp_us / 1000.0, result.dsp_us_min / 1000.0, result.dsp_us_max / 1000.0,
+          result.samples, scenario->ops_per_repeat > 0, result.dsp_us >= 1000);
+   if (!scenario->ops_per_repeat) {
+      // A known instruction count is not a proven mathematical MAC count.
+      unsigned int packets = scenario->mode == HMX_INT8_CM_UB ? 2 :
+                             scenario->mode == HMX_INT8_UH_X16 ? 16 :
+                             scenario->mode >= HMX_INT8_UH2X2_FULL_X64 &&
+                             scenario->mode != HMX_INT8_UB_ADEEP32 ? 64 : 1;
+      double total = packets * (double)result.count;
+      printf("  instruction-probe: MAC shape/output semantics unverified; no TOPS reported\n");
+      print_row(scenario->name, 1, result.count, result.elapsed_ms, result.cycles, NAN,
+                result.dsp_us >= 1000 ? total / (double)result.dsp_us : NAN, "Mpkt/s", result.checksum);
+      return 0;
+   }
    double ops = scenario->ops_per_repeat * (double)result.count;
-   double score = ops / (result.elapsed_ms / 1000.0) / 1.0e9;
-   double ops_per_cycle = result.cycles ? ops / (double)result.cycles : 0.0;
-
-   print_row(scenario->name, 1, result.count, result.elapsed_ms,
-             result.cycles, ops_per_cycle, score, scenario->unit,
-             result.checksum);
+   printf("  host-throughput %.3f %s; score below uses DSP time, MAC=2\n",
+          ops / result.elapsed_ms / 1.0e6, scenario->unit);
+   print_row(scenario->name, 1, result.count, result.elapsed_ms, result.cycles,
+             result.cycles ? ops / (double)result.cycles : 0,
+             result.dsp_us >= 1000 ? ops / (double)result.dsp_us / 1000.0 : NAN,
+             scenario->unit, result.checksum);
    return 0;
 }
 
