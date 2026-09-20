@@ -17,6 +17,7 @@
 #include "cdsp_peak.h"
 #include "remote.h"
 #include "rpcmem.h"
+#include "terminal_colors.h"
 
 #define KERNEL_FP32 0
 #define KERNEL_FP16 1
@@ -347,7 +348,7 @@ static int make_uri(int domain, uint32_t arch, char **uri)
    }
 
    if (!arch_suffix) {
-      fprintf(stderr,
+      terminal_diagnostic(stderr,
               "unsupported Hexagon ARCH_VER 0x%x (normalized v%u);"
               " no exact skel build is available\n",
               arch, normalize_hexagon_arch(arch));
@@ -458,7 +459,7 @@ static void reset_domain_if_requested(int domain, int reset)
    err = remote_session_control(FASTRPC_REMOTE_PROCESS_KILL, &request,
                                 sizeof(request));
    if (err)
-      fprintf(stderr, "warning: domain reset returned 0x%x\n", err);
+      terminal_diagnostic(stderr, "warning: domain reset returned 0x%x\n", err);
 }
 
 static int query_dsp_capability(int domain, int attribute, uint32_t *capability)
@@ -492,13 +493,13 @@ static int apply_power_config(const remote_handle64 *handles, int nthreads,
       int err = cdsp_peak_set_power(handles[i], mode, &applied_mask,
                                     &failed_step, &failed_error);
       if (err) {
-         fprintf(stderr, "cdsp_peak_set_power thread %d failed: 0x%x\n", i,
+         terminal_diagnostic(stderr, "cdsp_peak_set_power thread %d failed: 0x%x\n", i,
                  err);
          return err;
       }
       applied_union |= applied_mask;
       if (failed_step) {
-         fprintf(stderr,
+         terminal_diagnostic(stderr,
                  "cdsp_peak_set_power thread %d failed at %s: 0x%x"
                  " (applied=0x%x)\n",
                  i, power_step_name(failed_step), (unsigned)failed_error,
@@ -543,7 +544,7 @@ static int parse_int_arg(const char *value, const char *name)
    long parsed = strtol(value, &end, 0);
 
    if (!value[0] || (end && *end)) {
-      fprintf(stderr, "invalid %s: %s\n", name, value);
+      terminal_diagnostic(stderr, "invalid %s: %s\n", name, value);
       exit(2);
    }
    return (int)parsed;
@@ -560,7 +561,7 @@ static int parse_unsigned_pd_arg(const char *value)
    if (!strcmp(value, "optional") || !strcmp(value, "auto"))
       return UNSIGNED_PD_OPTIONAL;
 
-   fprintf(stderr, "invalid --unsigned-pd: %s\n", value);
+   terminal_diagnostic(stderr, "invalid --unsigned-pd: %s\n", value);
    exit(2);
 }
 
@@ -571,7 +572,7 @@ static int parse_power_arg(const char *value)
    if (!strcmp(value, "max") || !strcmp(value, "on") || !strcmp(value, "1"))
       return POWER_MAX;
 
-   fprintf(stderr, "invalid --power: %s\n", value);
+   terminal_diagnostic(stderr, "invalid --power: %s\n", value);
    exit(2);
 }
 
@@ -580,7 +581,7 @@ static int parse_mem_engine_arg(const char *value)
    if (!strcmp(value, "auto")) return MEM_ENGINE_AUTO;
    if (!strcmp(value, "hvx")) return MEM_ENGINE_HVX;
    if (!strcmp(value, "udma")) return MEM_ENGINE_UDMA;
-   fprintf(stderr, "invalid --engine: %s\n", value);
+   terminal_diagnostic(stderr, "invalid --engine: %s\n", value);
    exit(2);
 }
 
@@ -589,7 +590,7 @@ static int parse_mem_cache_arg(const char *value)
    if (!strcmp(value, "auto")) return MEM_CACHE_AUTO;
    if (!strcmp(value, "cached")) return MEM_CACHE_CACHED;
    if (!strcmp(value, "uncached")) return MEM_CACHE_UNCACHED;
-   fprintf(stderr, "invalid --cache: %s\n", value);
+   terminal_diagnostic(stderr, "invalid --cache: %s\n", value);
    exit(2);
 }
 
@@ -598,7 +599,7 @@ static int parse_mem_prefetch_arg(const char *value)
    if (!strcmp(value, "auto")) return MEM_PREFETCH_AUTO;
    if (!strcmp(value, "none")) return MEM_PREFETCH_NONE;
    if (!strcmp(value, "l2")) return MEM_PREFETCH_L2;
-   fprintf(stderr, "invalid --prefetch: %s\n", value);
+   terminal_diagnostic(stderr, "invalid --prefetch: %s\n", value);
    exit(2);
 }
 
@@ -606,7 +607,7 @@ static int parse_on_off_arg(const char *value, const char *name)
 {
    if (!strcmp(value, "on") || !strcmp(value, "1")) return 1;
    if (!strcmp(value, "off") || !strcmp(value, "0")) return 0;
-   fprintf(stderr, "invalid %s: %s\n", name, value);
+   terminal_diagnostic(stderr, "invalid %s: %s\n", name, value);
    exit(2);
 }
 
@@ -616,7 +617,7 @@ static size_t parse_size_arg(const char *value, const char *name)
    unsigned long long parsed = strtoull(value, &end, 0);
 
    if (!value[0] || (end && *end)) {
-      fprintf(stderr, "invalid %s: %s\n", name, value);
+      terminal_diagnostic(stderr, "invalid %s: %s\n", name, value);
       exit(2);
    }
    return (size_t)parsed;
@@ -697,7 +698,7 @@ static void parse_options(int argc, char **argv, struct options *opt)
    }
 
    if (opt->samples < 1 || opt->samples > 31) {
-      fprintf(stderr, "--samples must be in 1..31\n");
+      terminal_diagnostic(stderr, "--samples must be in 1..31\n");
       exit(2);
    }
    if (opt->min_ms <= 0)
@@ -769,7 +770,7 @@ static bool hmx_scenario_enabled(const struct options *opt,
 
 static void print_header(void)
 {
-   printf("%-30s %7s %12s %12s %14s %14s %12s %18s\n",
+   terminal_printf("\033[1;36m", "%-30s %7s %12s %12s %14s %14s %12s %18s\n",
           "scenario", "threads", "count", "host_ms", "dsp_cycles", "ops/cycle",
           "score", "checksum");
 }
@@ -778,9 +779,11 @@ static void print_row(const char *scenario, int threads, uint64_t count,
                       double host_ms, uint64_t cycles, double ops_per_cycle,
                       double score, const char *unit, uint64_t checksum)
 {
-   printf("%-30s %7d %12" PRIu64 " %12.3f %14" PRIu64 " %14.3f %9.2f %-6s 0x%016" PRIx64 "\n",
-          scenario, threads, count, host_ms, cycles, ops_per_cycle, score,
-          unit, checksum);
+   printf("%s%-30s%s %7d %12" PRIu64 " %12.3f %14" PRIu64 " %14.3f %s%9.2f %-6s%s 0x%016" PRIx64 "\n",
+          terminal_color("\033[36m"), scenario, terminal_color("\033[0m"),
+          threads, count, host_ms, cycles, ops_per_cycle,
+          terminal_color(!isfinite(score) || !strcmp(unit, "Mpkt/s") ? "\033[33m" : "\033[1m"),
+          score, unit, terminal_color("\033[0m"), checksum);
 }
 
 struct rpc_thread_arg {
@@ -944,11 +947,11 @@ static int validate_compute_reference(remote_handle64 handle, const struct compu
       uint64_t cycles = 0, checksum = 0, timing[4] = {0};
       int err = cdsp_peak_bench_compute(handle, scenario->kernel, counts[i], &cycles, &checksum, timing, 4);
       if (err) {
-         fprintf(stderr, "%s scalar reference failed at iterations=%d: 0x%x\n", scenario->name, counts[i], err);
+         terminal_diagnostic(stderr, "%s scalar reference failed at iterations=%d: 0x%x\n", scenario->name, counts[i], err);
          return err;
       }
    }
-   printf("  validation %s: PASS scalar-reference iterations=1,2,17; timed-output-checked\n", scenario->name);
+   terminal_printf("\033[32m", "  validation %s: PASS scalar-reference iterations=1,2,17; timed-output-checked\n", scenario->name);
    return 0;
 }
 
@@ -1144,7 +1147,7 @@ static int run_hmx_int8(remote_handle64 handle, const struct options *opt,
                              scenario->mode >= HMX_INT8_UH2X2_FULL_X64 &&
                              scenario->mode != HMX_INT8_UB_ADEEP32 ? 64 : 1;
       double total = packets * (double)result.count;
-      printf("  instruction-probe: MAC shape/output semantics unverified; no TOPS reported\n");
+      terminal_printf("\033[33m", "  instruction-probe: MAC shape/output semantics unverified; no TOPS reported\n");
       print_row(scenario->name, 1, result.count, result.elapsed_ms, result.cycles, NAN,
                 result.dsp_us >= 1000 ? total / (double)result.dsp_us : NAN, "Mpkt/s", result.checksum);
       return 0;
@@ -1546,6 +1549,8 @@ int main(int argc, char **argv)
    bool need_mem;
    bool need_hmx;
 
+   terminal_stdout_color = terminal_supports_color(stdout);
+   terminal_stderr_color = terminal_supports_color(stderr);
    parse_options(argc, argv, &opt);
    need_mem = any_mem_scenario_enabled(&opt);
    need_hmx = any_hmx_scenario_enabled(&opt);
@@ -1554,7 +1559,7 @@ int main(int argc, char **argv)
    bytes = opt.size_mib * 1024u * 1024u;
    bytes &= ~(size_t)127u;
    if (bytes > (size_t)INT32_MAX) {
-      fprintf(stderr, "--size-mib is too large for this QAIC v1 interface\n");
+      terminal_diagnostic(stderr, "--size-mib is too large for this QAIC v1 interface\n");
       return 2;
    }
 
@@ -1568,21 +1573,21 @@ int main(int argc, char **argv)
       if (err) {
          if (opt.unsigned_pd == UNSIGNED_PD_REQUIRED) {
             if (unsigned_pd_support != UINT32_MAX)
-               fprintf(stderr,
+               terminal_diagnostic(stderr,
                        "unsigned PD enable failed: 0x%x"
                        " (UNSIGNED_PD_SUPPORT=%u)\n",
                        err, unsigned_pd_support);
             else
-               fprintf(stderr, "unsigned PD enable failed: 0x%x\n", err);
+               terminal_diagnostic(stderr, "unsigned PD enable failed: 0x%x\n", err);
             return 1;
          }
          if (unsigned_pd_support != UINT32_MAX)
-            fprintf(stderr,
+            terminal_diagnostic(stderr,
                     "warning: unsigned PD enable failed: 0x%x"
                     " (UNSIGNED_PD_SUPPORT=%u); continuing\n",
                     err, unsigned_pd_support);
          else
-            fprintf(stderr,
+            terminal_diagnostic(stderr,
                     "warning: unsigned PD enable failed: 0x%x; continuing\n",
                     err);
       }
@@ -1596,7 +1601,7 @@ int main(int argc, char **argv)
    err = make_uri(opt.domain, arch_capability, &uri);
    if (err) {
       if (err != -ENOTSUP)
-         fprintf(stderr, "make_uri failed: %d\n", err);
+         terminal_diagnostic(stderr, "make_uri failed: %d\n", err);
       return 1;
    }
    skel_suffix = skel_arch_suffix(arch_capability);
@@ -1612,11 +1617,11 @@ int main(int argc, char **argv)
    for (int i = 0; i < opt.threads; ++i) {
       err = cdsp_peak_open(uri, &handles[i]);
       if (err) {
-         fprintf(stderr, "cdsp_peak_open thread %d failed: 0x%x (uri=%s)\n",
+         terminal_diagnostic(stderr, "cdsp_peak_open thread %d failed: 0x%x (uri=%s)\n",
                  i, err, uri);
 #ifdef _WIN32
          if (err == AEE_EUNABLETOLOAD || (uint32_t)err == 0x80000406u)
-            fprintf(stderr,
+            terminal_diagnostic(stderr,
                     "on Windows this usually means the DSP skel was not found "
                     "or its catalog signature was not accepted\n");
 #endif
@@ -1632,28 +1637,28 @@ int main(int argc, char **argv)
    err = cdsp_peak_get_info(handles[0], &arch, &hvx_bytes, &timer_overhead,
                             &current_cycles);
    if (err) {
-      fprintf(stderr, "cdsp_peak_get_info failed: 0x%x\n", err);
+      terminal_diagnostic(stderr, "cdsp_peak_get_info failed: 0x%x\n", err);
       goto out;
    }
    err = cdsp_peak_get_mem_caps(handles[0], &mem_max_workers,
                                 &udma_supported, &pmu_supported);
    if (err) {
-      fprintf(stderr, "cdsp_peak_get_mem_caps failed: 0x%x\n", err);
+      terminal_diagnostic(stderr, "cdsp_peak_get_mem_caps failed: 0x%x\n", err);
       goto out;
    }
    if (need_mem && opt.threads > mem_max_workers) {
-      fprintf(stderr, "memory --threads=%d exceeds DSP HVX contexts=%d\n",
+      terminal_diagnostic(stderr, "memory --threads=%d exceeds DSP HVX contexts=%d\n",
               opt.threads, mem_max_workers);
       err = AEE_EBADPARM;
       goto out;
    }
    if (need_mem && opt.mem_engine == MEM_ENGINE_UDMA && !udma_supported) {
-      fprintf(stderr, "UDMA is not available in this DSP process domain\n");
+      terminal_diagnostic(stderr, "UDMA is not available in this DSP process domain\n");
       err = AEE_ENOSUCH;
       goto out;
    }
    if (need_mem && opt.mem_pmu && !pmu_supported) {
-      fprintf(stderr, "warning: AXI PMU byte counters are unavailable on v%d"
+      terminal_diagnostic(stderr, "warning: AXI PMU byte counters are unavailable on v%d"
               " in this DSP process; continuing with logical bandwidth\n",
               arch);
       opt.mem_pmu = 0;
@@ -1701,7 +1706,7 @@ int main(int argc, char **argv)
                                            rpcmem_flags,
                                            chunk + 1024u * 1024u);
          if (!srcs[i] || !dsts[i]) {
-            fprintf(stderr, "rpcmem_alloc failed for memory window %zu\n", i);
+            terminal_diagnostic(stderr, "rpcmem_alloc failed for memory window %zu\n", i);
             err = -ENOMEM;
             goto out;
          }
@@ -1711,7 +1716,7 @@ int main(int argc, char **argv)
    }
 
    if (need_hmx && opt.threads > 1)
-      fprintf(stderr, "warning: HMX scenarios use one FastRPC handle; --threads is ignored for HMX rows\n");
+      terminal_diagnostic(stderr, "warning: HMX scenarios use one FastRPC handle; --threads is ignored for HMX rows\n");
 
    print_header();
 
@@ -1739,7 +1744,7 @@ int main(int argc, char **argv)
          err = run_compute(handles, &opt, &compute_scenarios[i]);
       }
       if (err) {
-         fprintf(stderr, "%s failed: 0x%x\n", compute_scenarios[i].name, err);
+         terminal_diagnostic(stderr, "%s failed: 0x%x\n", compute_scenarios[i].name, err);
          goto out;
       }
    }
@@ -1762,7 +1767,7 @@ int main(int argc, char **argv)
                                               RPCMEM_DEFAULT_FLAGS,
                                               hmx_output_bytes);
          if (!hmx_activation || !hmx_weight || !hmx_output) {
-            fprintf(stderr, "rpcmem_alloc failed for HMX probe buffers\n");
+            terminal_diagnostic(stderr, "rpcmem_alloc failed for HMX probe buffers\n");
             err = -ENOMEM;
             goto out;
          }
@@ -1771,7 +1776,7 @@ int main(int argc, char **argv)
       err = run_hmx_int8(handles[0], &opt, &hmx_scenarios[i], hmx_activation,
                          hmx_weight, hmx_output);
       if (err) {
-         fprintf(stderr, "%s failed: 0x%x\n", hmx_scenarios[i].name, err);
+         terminal_diagnostic(stderr, "%s failed: 0x%x\n", hmx_scenarios[i].name, err);
          goto out;
       }
    }
@@ -1781,7 +1786,7 @@ int main(int argc, char **argv)
          continue;
       err = run_mem(handles, &opt, &mem_scenarios[i], srcs, dsts, bytes, NULL);
       if (err) {
-         fprintf(stderr, "%s failed: 0x%x\n", mem_scenarios[i].name, err);
+         terminal_diagnostic(stderr, "%s failed: 0x%x\n", mem_scenarios[i].name, err);
          goto out;
       }
    }

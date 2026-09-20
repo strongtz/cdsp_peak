@@ -107,14 +107,14 @@ static int validate_hmx_reference(remote_handle64 handle,
                if (expected > 255) expected = 255;
             }
             if (actual != (float)expected) {
-               fprintf(stderr, "%s validation failed: test=%d row=%d col=%d actual=%g expected=%d\n",
+               terminal_diagnostic(stderr, "%s validation failed: test=%d row=%d col=%d actual=%g expected=%d\n",
                        scenario->name, test, r, c, (double)actual, expected);
                return -EIO;
             }
          }
       }
    }
-   printf("  validation %s: PASS cases=%d all-elements MAC=2 shape=%dx32x%d precision=%s\n",
+   terminal_printf("\033[32m", "  validation %s: PASS cases=%d all-elements MAC=2 shape=%dx32x%d precision=%s\n",
           scenario->name, cases, rows, cols, fp16 ? "FP16" : "A8W8");
    return 0;
 }
@@ -125,7 +125,7 @@ static int validate_hmx_sample(const struct hmx_scenario *scenario, const uint8_
    for (size_t i = 0; i < scenario->output_bytes; ++i) {
       uint8_t expected = scenario->mode == HMX_FP16_HF_X64 ? (i & 1 ? 0x68 : 0) : 32;
       if (output[i] != expected) {
-         fprintf(stderr, "%s timed output mismatch at byte %zu: %u != %u\n",
+         terminal_diagnostic(stderr, "%s timed output mismatch at byte %zu: %u != %u\n",
                  scenario->name, i, output[i], expected);
          return -EIO;
       }

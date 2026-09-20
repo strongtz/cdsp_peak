@@ -120,7 +120,7 @@ $(HOST_DIR)/cdsp_peak_stub.o: $(GEN_STAMP) $(GEN_DIR)/cdsp_peak_stub.c | $(HOST_
 $(HOST_STUB_SO): $(HOST_DIR)/cdsp_peak_stub.o
 	$(CLANG) $(HOST_LDFLAGS) -shared -Wl,-soname,libcdsp_peak_stub.so -o $@ $^ -lcdsprpc
 
-$(HOST_DIR)/cdsp_peak.o: host/cdsp_peak.c host/compute_validation.h $(GEN_STAMP) | $(HOST_DIR)
+$(HOST_DIR)/cdsp_peak.o: host/cdsp_peak.c host/compute_validation.h host/terminal_colors.h $(GEN_STAMP) | $(HOST_DIR)
 	$(CLANG) $(HOST_CFLAGS) -c host/cdsp_peak.c -o $@
 
 $(HOST_TEST): $(HOST_DIR)/cdsp_peak.o $(HOST_STUB_SO)
@@ -153,7 +153,7 @@ $(ANDROID_STUB_SO): $(ANDROID_DIR)/cdsp_peak_stub.o $(ANDROID_SYSROOT_STAMP)
 		-Wl,-soname,libcdsp_peak_stub.so \
 		-o $@ $(ANDROID_DIR)/cdsp_peak_stub.o $(ANDROID_LDLIBS)
 
-$(ANDROID_DIR)/cdsp_peak.o: host/cdsp_peak.c host/compute_validation.h $(GEN_STAMP) | $(ANDROID_DIR)
+$(ANDROID_DIR)/cdsp_peak.o: host/cdsp_peak.c host/compute_validation.h host/terminal_colors.h $(GEN_STAMP) | $(ANDROID_DIR)
 	$(CLANG) $(ANDROID_CFLAGS) -c host/cdsp_peak.c -o $@
 
 $(ANDROID_TEST): $(ANDROID_DIR)/android_crt.o $(ANDROID_DIR)/cdsp_peak.o $(ANDROID_STUB_SO) $(ANDROID_SYSROOT_STAMP)
