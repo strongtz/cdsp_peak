@@ -1,0 +1,8 @@
+cdsp_peak domain=cdsp arch=v81 skel=v81 hvx=128B hvx64=0 hvx128=8 timer_overhead=3 cycles threads=1 buffer=256 MiB-total vtcm_page=8388608 vtcm_count=1 hmx_depth=0 hmx_spatial=0 power=max power_mask=0x1f mem_engine=auto mem_cache=auto mem_workers=8 udma=1 pmu=1
+scenario                       threads        count      host_ms     dsp_cycles      ops/cycle        score           checksum
+  validation fp16-vmpyacc: PASS scalar-reference iterations=1,2,17; timed-output-checked
+  compute-detail dsp_ms=38.788 dsp_ms_range=38.787..38.788 samples=3 host_score=67.103 GFLOPS timing=gated-dsp-workers timing_valid=1
+fp16-vmpyacc                         1      2560000       39.066       81920030         32.000     67.58 GFLOPS 0xf85d5826e25ad980
+  validation int8-vrmpy-add: PASS scalar-reference iterations=1,2,17; timed-output-checked
+  compute-detail dsp_ms=38.788 dsp_ms_range=38.788..38.788 samples=3 host_score=533.894 GIOPS timing=gated-dsp-workers timing_valid=1
+int8-vrmpy-add                       1     10240000       39.280       81920056        256.000    540.67 GIOPS  0xa6717af6f9da7b80

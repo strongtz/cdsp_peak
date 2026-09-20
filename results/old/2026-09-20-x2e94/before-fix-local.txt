@@ -1,0 +1,17 @@
+warning: HMX scenarios use one FastRPC handle; --threads is ignored for HMX rows
+cdsp_peak domain=cdsp arch=v81 skel=v81 hvx=128B hvx64=0 hvx128=8 timer_overhead=3 cycles threads=8 buffer=256 MiB-total vtcm_page=8388608 vtcm_count=1 hmx_depth=0 hmx_spatial=0 power=max power_mask=0x1f mem_engine=auto mem_cache=auto mem_workers=8 udma=1 pmu=1
+scenario                       threads        count      host_ms     dsp_cycles      ops/cycle        score           checksum
+fp32-vmuladd                         8      5120000       38.541       19404953        135.091     68.02 GFLOPS 0xc021784a6c4e9b19
+fp16-vmpyacc                         8      5120000       49.344       20721105        253.021    106.25 GFLOPS 0x4ad1385545c3c019
+qf16-vmpyadd                         8     10240000       54.686       23237804        451.237    191.74 GFLOPS 0x12c9efb576e24699
+qf32-vmpyadd                         8     10240000       46.064       23221032        225.782    113.82 GFLOPS 0xb98392e325401419
+int8-vrmpyacc                        8     20480000       75.989       41320126       1015.075    551.96 GIOPS  0xfdcc7eb31ca3c019
+int8-vrmpy-add                       8     20480000       50.111       20678506       2028.340    837.00 GIOPS  0xfdcc7eb31ca3c019
+hmx-resource                         1            1        0.469              0          0.000      0.00 probe  0x02eca092fd912508
+hmx-cached                           1            1        0.180              0          0.000      0.00 probe  0xb65315c208806f29
+hmx-lock                             1            1        0.146              0          0.000      0.00 probe  0x165869b9b24ab298
+hmx-int8-ub                          1      4194304       55.850      117442851       2340.525   4921.73 GIOPS  0x70f4dd63df287325
+hmx-int8-ub-full-x64                 1       262144       56.075      114012386      19287.582  39215.68 GIOPS  0x8003ad2cdf2ec325
+hmx-int8-uh2x2-full-x64              1       262144       58.742      123328554      35661.218  74870.18 GIOPS  0x2fefb30b6854a325
+hmx-fp16-hf-x64                      1       131072       35.217       73655279       7463.902  15610.30 GFLOPS 0x7724c9835648af25
+hmx-int4-ub-wn2x-full-x64            1       262144       54.227      114012387      38575.164  81103.92 GIOPS  0xd32e59d82488d325

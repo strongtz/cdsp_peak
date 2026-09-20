@@ -1,0 +1,49 @@
+QAIRT 2.50.40.260831; QnnHtp.dll; M K N as in each PASS line; MAC=2.
+Only 256 output coordinates validated (quantization error <=1).
+PROFILE is one separately profiled run; host timing is median of 20 runs after 10 warmups.
+Do not mix host timing and accelerator-only timing.
+
+qnn-power-basic.txt
+PROFILE type=8001 unit=4 value=8 name=Number of HVX threads used
+PROFILE type=3001 unit=1 value=359 name=RPC (execute) time
+PROFILE type=3002 unit=1 value=254 name=QNN accelerator (execute) time
+PROFILE type=3004 unit=1 value=223 name=Accelerator (execute) time
+PROFILE type=3012 unit=1 value=213 name=Accelerator (execute excluding wait) time
+PROFILE type=400 unit=1 value=497 name=QNN (execute) time
+PASS dense A8W8 M=1024 K=4096 N=1024 sampled_outputs=256 max_quant_error=1 host_us=461.600 range=421.100..569.000 TOPS=18.609
+
+qnn-2048-2048-2048.txt
+PROFILE type=8001 unit=4 value=8 name=Number of HVX threads used
+PROFILE type=3001 unit=1 value=462 name=RPC (execute) time
+PROFILE type=3002 unit=1 value=350 name=QNN accelerator (execute) time
+PROFILE type=3004 unit=1 value=321 name=Accelerator (execute) time
+PROFILE type=3012 unit=1 value=310 name=Accelerator (execute excluding wait) time
+PROFILE type=400 unit=1 value=694 name=QNN (execute) time
+PASS dense A8W8 M=2048 K=2048 N=2048 sampled_outputs=256 max_quant_error=0 host_us=658.000 range=624.800..796.200 TOPS=26.109
+
+qnn-4096-1024-4096.txt
+PROFILE type=8001 unit=4 value=8 name=Number of HVX threads used
+PROFILE type=3001 unit=1 value=742 name=RPC (execute) time
+PROFILE type=3002 unit=1 value=580 name=QNN accelerator (execute) time
+PROFILE type=3004 unit=1 value=544 name=Accelerator (execute) time
+PROFILE type=3012 unit=1 value=533 name=Accelerator (execute excluding wait) time
+PROFILE type=400 unit=1 value=1576 name=QNN (execute) time
+PASS dense A8W8 M=4096 K=1024 N=4096 sampled_outputs=256 max_quant_error=0 host_us=1398.300 range=1307.200..1649.700 TOPS=24.573
+
+qnn-512-4096-4096.txt
+PROFILE type=8001 unit=4 value=8 name=Number of HVX threads used
+PROFILE type=3001 unit=1 value=485 name=RPC (execute) time
+PROFILE type=3002 unit=1 value=328 name=QNN accelerator (execute) time
+PROFILE type=3004 unit=1 value=299 name=Accelerator (execute) time
+PROFILE type=3012 unit=1 value=287 name=Accelerator (execute excluding wait) time
+PROFILE type=400 unit=1 value=681 name=QNN (execute) time
+PASS dense A8W8 M=512 K=4096 N=4096 sampled_outputs=256 max_quant_error=0 host_us=516.900 range=478.500..673.100 TOPS=33.236
+
+qnn-4096-4096-4096.txt
+PROFILE type=8001 unit=4 value=8 name=Number of HVX threads used
+PROFILE type=3001 unit=1 value=2520 name=RPC (execute) time
+PROFILE type=3002 unit=1 value=2294 name=QNN accelerator (execute) time
+PROFILE type=3004 unit=1 value=2250 name=Accelerator (execute) time
+PROFILE type=3012 unit=1 value=2229 name=Accelerator (execute excluding wait) time
+PROFILE type=400 unit=1 value=3725 name=QNN (execute) time
+PASS dense A8W8 M=4096 K=4096 N=4096 sampled_outputs=256 max_quant_error=0 host_us=3602.500 range=3504.800..3881.800 TOPS=38.151

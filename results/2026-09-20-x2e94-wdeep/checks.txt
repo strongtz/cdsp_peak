@@ -1,0 +1,7 @@
+hmx_int8_tile_ub_wdeep_full_x64: PASS instruction counts and two output stores.
+hmx_int8_tile_ub_wdeep_full_x256: PASS instruction counts and two output stores.
+PASS 23 compute/HMX scenarios; 14 reference suites.
+PASS x256 long run: 9 samples, median 874.654 ms, 80.45324 TOPS.
+PASS final binary/source SHA-256 match metadata.
+PASS v68/v69/v73/v75/v79/v81 Release builds; runtime tested only on v81.
+PASS DSP memory section matches HEAD; memory not executed.

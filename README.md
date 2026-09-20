@@ -23,9 +23,9 @@ It measures a narrow first set of synthetic limits:
 - `hmx-int8-uh2x2-full-x64`: experimental v69+ HMX int8 probe that stores the
   wider `acc:2x2` unsigned-half accumulator shape. It is included in `all`
   only when the detected DSP architecture is v69 or newer.
-- `hmx-int8-ub-adeep32`, `hmx-int8-ub-wdeep-full-x64`: experimental probes for
-  PRM-style activation deep and weight deep HMX multiply variants, included in
-  the default `all` scenario.
+- `hmx-int8-ub-adeep32`: experimental activation-deep instruction probe.
+- `hmx-int8-ub-wdeep-full-x64`, `hmx-int8-ub-wdeep-full-x256`: validated
+  dense A8W8 weight-deep tile tests using both accumulator banks.
 - `hmx-fp16-hf-x64`: experimental HMX FP16 tile probe using the same
   `activation.hf`/`weight.hf` issue pattern as llama.cpp, with HMX output scale
   set to 1.0.
@@ -128,12 +128,12 @@ $env:HEXAGON_HTP_CERT_PASSWORD="optional-pfx-password"
 ```
 
 The signed build emits `cdsp_peak_skel.cat` beside `cdsp_peak.exe` and the
-`libcdsp_peak_skel_v3_v*.so` files. The v3 filename is intentional: it avoids
+`libcdsp_peak_skel_v4_v*.so` files. The v4 filename is intentional: it avoids
 reusing a persistent CDSP module that was previously opened with the 0.1 IDL.
 
 ### Memory bandwidth benchmark
 
-The memory interface is IDL 0.2.0. Memory scenarios use one FastRPC call and
+The memory methods introduced in IDL 0.2.0 are unchanged in IDL 0.3.0. Memory scenarios use one FastRPC call and
 `--threads` DSP workers, not one host FastRPC session per worker. `--size-mib`
 is the total source/destination pool size. Windows FastRPC cannot reliably map
 a single allocation larger than 32 MiB on the tested driver, so pools are made
@@ -272,7 +272,7 @@ written bytes, so its GB/s number is twice the copied payload size. When
 `--threads` is omitted,
 `cdsp_peak` uses the FastRPC-reported `HVX_SUPPORT_128B` count as the default
 thread count. For memory scenarios it is the number of DSP workers inside one
-call; compute scenarios retain the host-session behavior. The
+call; compute scenarios also use one RPC with gated DSP workers. The
 `count` column is total calls for `rpc-null`, total iterations for compute
 scenarios, and total repeats for memory scenarios. Enabled int8 scenarios share
 one per-thread iteration count so their checksums are directly comparable. Use
@@ -290,61 +290,73 @@ core and bus corners, sleep disable, HVX power-up, and HMX power-up. Use
 `--power none` for baseline runs without these HAP power votes. The banner
 prints `power=` and `power_mask=` so results record which votes were applied.
 
-## HMX Status
+## Compute / HMX validation and reporting
 
-The HMX rows are reverse-engineering probes, not a stable benchmark yet. They
-compile the DSP-side HMX path with `-mhmx`, weak-link the `compute_resource_*`
-runtime symbols used by QNN/Hexagon SDK code, stage tiles in VTCM, and use Open
-Access intrinsics for `mxclracc`, `bias = mxmem2(...)`,
-`activation.ub = mxmem(...)`, `weight.b = mxmem(...)`, and direct `acc` stores.
-On this v68 target, with the default `--power max` HAP votes, the resource,
-cached acquire, HMX lock, and current int8 tile probes return, so HMX is part of
-the default `all` scenario. These instruction layouts are still experimental;
-use `timeout` plus `--reset` while iterating on layouts and instruction counts.
+Run `scripts/validate_compute.ps1` on Windows after `scripts/build_windows.ps1`.
+It explicitly excludes memory, saves raw output and binary SHA-256 hashes, and
+runs all vector/HMX scenarios with `--min-ms 100 --samples 5`. SDK 6.6.0.0 /
+compiler 19.0.07 builds v68/v69/v73/v75/v79/v81; current device validation covers
+v81 only. See [the initial review](results/old/vector-hmx-review-2026-09-20.md).
+Historical result files describe older binaries and are not evidence for this
+implementation. ABI 0.3.0 uses the v4 skeleton filename to avoid stale modules.
 
-The simple `hmx-int8-ub`/`hmx-int8-uh` rows store one HMX half tile and use a
-conservative `32 x 32 x 32 x 2` int8-op count per activation/weight packet.
-The `hmx-int8-ub-full-x16`, `hmx-int8-ub-full-x32`, and
-`hmx-int8-ub-full-x64` rows keep accumulating on one HMX accumulator, then
-store both `before` and `after` `sat.ub` halves with `before:retain` plus
-`after`. They use the FastRPC-reported v68 `hmx_depth=32` and
-`hmx_spatial=64` shape, so each activation/weight packet is counted as
-`32 x 64 x 32 x 2` int8 ops. On the current v68 target,
-`hmx-int8-ub-full-x64` reaches about 8.0k ops/cycle and 11.5 TOPS with the
-default `--power max` votes, which is close to the 8192 ops/cycle ideal for a
-single v68 HMX issue stream. The remaining gap to a 12 TOPS marketing number is
-consistent with the observed runtime clock rather than an obviously missing
-packet pattern.
+Compute and mathematical HMX scores use DSP elapsed microseconds, with one MAC
+counted as two operations. Calibration is followed by independent samples; the
+median duration determines the score. DSP duration ranges and host time are
+reported separately. Samples shorter than 1 ms report `nan` throughput. Vector
+threads run within one RPC; timing spans the earliest worker start through the
+latest worker finish, including any scheduling gaps. These are synthetic
+resident-data instruction/tile rates, not whole-model or whole-NPU throughput.
 
-On v69+ HMX headers expose `acc:2x2` unsigned-half accumulator stores. The
-`hmx-int8-uh2x2-full-x64` row uses the same 64 activation/weight issue stream as
-`hmx-int8-ub-full-x64`, but stores the wider `before` and `after`
-`sat.uh=acc:2x2` result. It counts this as a `32 x 128 x 32 x 2` int8 shape per
-activation/weight packet. On a tested v73 target this row reports roughly 50
-TOPS with default power votes, which is near the advertised 45 TOPS class, but
-the row should still be treated as an instruction probe until the exact public
-HMX tile-shape documentation is available.
+Each vector scenario first checks scalar references at 1, 2, and 17 iterations.
+Timed FP16 results stay finite by using `a += a * -2`, which changes only the
+sign. INT8 checks use defined modulo-32-bit accumulation. FP32 checks account
+for separate multiply/add rounding. QFloat outputs are converted in registers
+before calls or stores: v79/v81 keep extended state outside ordinary vector
+memory. Short QFloat checks allow 4% relative error; long runs check finite,
+positive outputs. QFloat rows remain separately named and should not be
+presented as generic IEEE FP16/FP32 results.
 
-The `hmx-int8-ub-adeep32` and `hmx-int8-ub-wdeep-full-x64` rows exercise
-PRM-style multiply variants:
-`activation.ub=mxmem(...):deep` for 32 contiguous int8 croutons, and
-`weight.b=mxmem(...):deep` for 64 filters. On the same tested v73 target they
-run correctly but score lower than the `acc:2x2` path, roughly 13 TOPS and
-22 TOPS respectively with the current synthetic layout. This suggests that the
-advertised 45 TOPS-class figure is not explained by simply switching the int8
-probe to activation-deep or weight-deep form.
+`hmx-fp16-hf-x64` is a validated FP16 tile test: 64 products of
+32 x 32 by 32 x 32, totaling 4,194,304 operations per repeat. All VTCM tile
+bases and the output are 2 KB aligned. Scale is 1.0, and the all-one output
+is 2048 in every FP16 element.
 
-Two additional default probes exercise newer HMX forms. `hmx-fp16-hf-x64`
-follows the llama.cpp FP16 tile sequence: load HMX bias/scale registers with
-scale 1.0, clear the FP16 accumulator, issue 64 pairs of
-`activation.hf=mxmem(...)`/`weight.hf=mxmem(...)`, then store
-`mxmem(...):after.hf=acc`. On the tested v73 target this reports about
-7.1k ops/cycle and 9.9 TFLOPS. `hmx-int4-ub-wn2x-full-x64` uses the v73
-`weight.n=mxmem(...):2x` form with `activation.ub`; it currently counts one
-issue as a `32 x 128 x 32 x 2` integer shape. On the same v73 target that gives
-about 40.0k ops/cycle and 55.9 TOPS. Treat that row as an instruction probe:
-the local V81 PRM document covers FP16 HMX in detail but does not document this
-`weight.n:2x` tile-shape mapping.
+`hmx-int8-ub`, `hmx-int8-ub-x16`, and `hmx-int8-ub-full-x16/x32/x64`
+validate U8 activation by signed INT8 weight products with a 64 x 32 by
+32 x 32 shape. Each activation/weight pair represents 131,072 operations;
+burst length multiplies this count. One `after:sat.ub` store writes the full
+2 KB output. The historical `full` names are retained for CLI compatibility;
+`ub-x16` and `ub-full-x16` are now equivalent, not different compute capacity.
+Output scale compensates for burst accumulation and avoids saturation for
+benchmark inputs. Before reporting throughput, nine FP16 / ten INT8 input patterns (including
+random values, signed weights, full-width INT8 values, and edge-element impulses) are compared against
+a scalar matrix reference at every output element. Every timed output is also
+checked against its expected value. Any failure aborts the scenario.
+
+`hmx-int8-ub-wdeep-full-x64/x256` uses a 64 x 32 activation matrix and
+32 x 64 weight matrix. Two distinct 32-column weight tiles feed two accumulator
+banks; two consecutive `after:sat.ub` stores retrieve both banks into 4 KB.
+Twelve scalar-reference cases check all 4096 output elements, including separate
+activation of each weight bank. The x256 variant executes 16 hardware-loop
+iterations containing 16 activation/weight pairs each. Its count is
+`64 * 32 * 64 * 256 * 2 = 67,108,864 ops/repeat`. Bias scaling compensates for
+the burst length. On X2E94100/v81 it measured **80.45 dense INT8 TOPS** with
+nine independent samples of approximately 875 ms each. Timed operands are
+all ones (no zero weights or activations); no sparse instruction form is used.
+See [the 80 TOPS validation report](results/int8-80tops-validation-2026-09-20.md).
+
+The `cm`, `uh`, `uh2x2`, activation-deep, and INT4 rows remain
+instruction probes. They report activation/weight packet rate in `Mpkt/s`,
+`verified=0`, and no TOPS: their mathematical output mapping is not established.
+Changing the store width or using `acc:2x2` does not establish twice the MACs.
+The INT4 probe is A8W4 (`activation.ub` with `weight.n:2x`), not A4W4;
+there is currently no validated INT4 TOPS result.
+
+Resource/cached/lock rows report host microseconds per call. Resource requests
+use the SDK's official `HAP_compute_res.h` types and a supported contiguous
+VTCM page size. Layout bounds and an output-tail guard are checked. Successful
+resource acquisition or a stable checksum alone does not validate arithmetic.
 
 The currently generated HMX instruction packets can be inspected with:
 

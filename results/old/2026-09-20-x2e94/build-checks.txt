@@ -1,0 +1,15 @@
+hmx_int8_tile_ub: activation=1, weight=1, stores=1
+hmx_int8_tile_ub_full_x16: activation=16, weight=16, stores=1
+hmx_int8_tile_ub_full_x32: activation=32, weight=32, stores=1
+hmx_int8_tile_ub_full_x64: activation=64, weight=64, stores=1
+hmx_fp16_tile_hf_x64: activation=64, weight=64, stores=1
+v81 vector kernels are inlined into cdsp_peak_bench_compute.
+Inspected hot loops: FP32 0x3ec..0x468 (8 multiplies/adds with normalization);
+QF16 0x6c8..0x704 (8 multiplies/adds); INT8 MAC 0x960..0x97c (8 vrmpyacc);
+INT8 independent 0xbc8..0xc04 (8 vrmpy plus 8 adds);
+FP16 0xe64..0xf0c (software-pipelined FP16 MAC expansion with normalization);
+QF32 0x1188..0x11c4 (8 multiplies/adds).
+QFloat final normalization occurs before ordinary accumulator storage/checking.
+CMake Release build: v68, v69, v73, v75, v79, v81 PASS (Hexagon Tools 19.0.07).
+Runtime validation: v81 only. Windows host built and signed skeletons installed.
+DSP memory implementation: unchanged against HEAD from MEM_KIND_READ through EOF.

@@ -1,0 +1,83 @@
+{
+  "timestamp": "2026-09-20T16:15:32.2785609+08:00",
+  "processor": [
+    "Snapdragon(R) X2 Elite Extreme - X2E94100 - Qualcomm Oryon(TM) CPU"
+  ],
+  "os": "Microsoft Windows 11 企业版",
+  "command": "C:\\data\\cdsp_peak\\scripts\\..\\build-windows\\cdsp_peak.exe --scenario fp32-vmuladd,fp16-vmpyacc,qf16-vmpyadd,qf32-vmpyadd,int8-vrmpyacc,int8-vrmpy-add,hmx-resource,hmx-cached,hmx-lock,hmx-int8-ub,hmx-int8-cm-ub,hmx-int8-uh,hmx-int8-ub-x16,hmx-int8-uh-x16,hmx-int8-ub-full-x16,hmx-int8-ub-full-x32,hmx-int8-ub-full-x64,hmx-int8-uh2x2-full-x64,hmx-int8-ub-adeep32,hmx-int8-ub-wdeep-full-x64,hmx-int8-ub-wdeep-full-x256,hmx-fp16-hf-x64,hmx-int4-ub-wn2x-full-x64 --min-ms 100 --samples 5",
+  "revision": "3a2b9f56675c77f9fc533447d61b3aa92bda09ef",
+  "working_tree": [
+    " M CMakeLists.txt",
+    " M Makefile",
+    " M README.md",
+    " M cmake/cdsp_peak_skel.inf.in",
+    " M cmake/patch_skel.cmake",
+    " M dsp/cdsp_peak_hmx.c",
+    " M dsp/cdsp_peak_imp.c",
+    " M host/cdsp_peak.c",
+    " M idl/cdsp_peak.idl",
+    "?? dsp/compute_validation.h",
+    "?? dsp/compute_workers.h",
+    "?? host/compute_validation.h",
+    "?? results/2026-09-20-x2e94-wdeep/",
+    "?? results/2026-09-20-x2e94/",
+    "?? results/int8-80tops-validation-2026-09-20.md",
+    "?? results/vector-hmx-review-2026-09-20.md",
+    "?? scripts/validate_compute.ps1",
+    "?? tmp/"
+  ],
+  "sha256": [
+    {
+      "Path": "C:\\data\\cdsp_peak\\build-windows\\cdsp_peak.exe",
+      "Hash": "D8E733FCFF3B3F6189F868BE207D97E1AF1C9C5DFEDE6E05A1EA5F6314D0B26E"
+    },
+    {
+      "Path": "C:\\data\\cdsp_peak\\build-windows\\libcdsp_peak_skel_v4_v68.so",
+      "Hash": "8A88EBC026EA6835931ADC68D76291C06C5EA665971B826CAA7E8B9DC33E930E"
+    },
+    {
+      "Path": "C:\\data\\cdsp_peak\\build-windows\\libcdsp_peak_skel_v4_v69.so",
+      "Hash": "069DDF4CC2A03DA89EB6DCCBF5D7F11A3511F4686F0DD69E696F1159BB7D6670"
+    },
+    {
+      "Path": "C:\\data\\cdsp_peak\\build-windows\\libcdsp_peak_skel_v4_v73.so",
+      "Hash": "896EE3395C4C3B6A333D7F2AA574E9F1B0106A3A295D764388C172E8632CC690"
+    },
+    {
+      "Path": "C:\\data\\cdsp_peak\\build-windows\\libcdsp_peak_skel_v4_v75.so",
+      "Hash": "7663D2538147FE14E545B74EC2ED6A014FD682B1B7C33C9DC2DA08B9A93E5B99"
+    },
+    {
+      "Path": "C:\\data\\cdsp_peak\\build-windows\\libcdsp_peak_skel_v4_v79.so",
+      "Hash": "3FBD052CED54E30A0DC9B29E2F027B6E385EF84454ECEFCA4D88ED02D306464C"
+    },
+    {
+      "Path": "C:\\data\\cdsp_peak\\build-windows\\libcdsp_peak_skel_v4_v81.so",
+      "Hash": "2C43C155355CD21AA6602314212D7133341B86D3A357D372852D622E6A0CC899"
+    }
+  ],
+  "source_sha256": {
+    "CMakeLists.txt": "7b8f5ad6856643220fa5200f2a2dc3a53abc9a62fe4f7264283b2ec7f82db2a7",
+    "Makefile": "654b8fc79e0a67e5e09d0bea626b7945c5d143064d673d9d9dae357f986bbb7c",
+    "host\\android_crt.c": "da61ce8702581189a37404f8347484bb97ffc29937bf3e7598d0ec86980732e0",
+    "host\\cdsp_peak.c": "b50457c3fd3d2314bb0c81c2a5669e0eb5d734c1c58c142da092091d1a9f3f1a",
+    "host\\compute_validation.h": "2038554056c1895e7f95d681b5cf28b83be21ad3cd750fe84038024ce07125b2",
+    "host\\fastrpc_windows.c": "4396b16787df7285871b26a645096ce89fb15779c82454533383e9a9d5f6deaf",
+    "host\\pthread.h": "f7e049d80fa30b4f80e5bf247db0843664215910d239646c3841bf43bf3d3eb2",
+    "host\\remote_wos_ext.h": "482d14dbc4c41abf4522ecd03b927a5fa6eac653258b01c6805ec031b75641d6",
+    "host\\unistd.h": "6ee9e0dd829887e78a7c24474a77e8a4af1da1ad67efe437b64430a5bc2d1365",
+    "host\\windows_compat.c": "2a3ee3b4190034b2e673f4187562def41408afa0463f4fdd294b0a5d280be662",
+    "host\\windows_compat.h": "8fb0d41145a57d3bf8926b3b798e44ad34d81cb2dd1ae3268dcbf2be8860f790",
+    "dsp\\cdsp_peak_hap_power.h": "de87447b6b8026cbf1af5b4544000043860dea89ab658b91997cebb803d2f64f",
+    "dsp\\cdsp_peak_hmx.c": "3f711e97824d86d96993694bb63eb240e40a5a8c55497c49418ba10932b4c356",
+    "dsp\\cdsp_peak_imp.c": "74916c2465ae3ac6be7a42ec1b8a7d71bd55670f883e7f6de6f0d837c073debd",
+    "dsp\\cdsp_peak_power.c": "0802d49022518ff11b635cfa0d74ceef92f6f0640692a7028d1dacf4dce86dd5",
+    "dsp\\compute_validation.h": "5a78b20ae1c774047376984a78d3972c5bd8add18fa7cc1d74ed893f1b67c8b9",
+    "dsp\\compute_workers.h": "14a0c76505cef9d2a5598a8ed928165219a02d891d5b46d2e2ed4d7800033a10",
+    "idl\\cdsp_peak.idl": "c6e283ada2cd1158182fb95ce13650fbc34531eb42adca32d11a3bc34ae5d6a6",
+    "cmake\\cdsp_peak_skel.inf.in": "72aaccb71feaca95e653c1bc2f32e77373103ed4db3a10ac2ac713e1613a4754",
+    "cmake\\patch_skel.cmake": "57df7da864a507571bd8cdbc6c5b0dafaf6ca74763b8edcf8609d0f55c2b392b"
+  },
+  "sdk": "C:/Qualcomm/Hexagon_SDK/6.6.0.0",
+  "hexagon_tools": "19.0.07"
+}

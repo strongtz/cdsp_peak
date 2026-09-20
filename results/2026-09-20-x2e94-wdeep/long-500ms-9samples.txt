@@ -1,0 +1,7 @@
+warning: HMX scenarios use one FastRPC handle; --threads is ignored for HMX rows
+cdsp_peak domain=cdsp arch=v81 skel=v81 hvx=128B hvx64=0 hvx128=8 timer_overhead=3 cycles threads=8 buffer=256 MiB-total vtcm_page=8388608 vtcm_count=1 hmx_depth=0 hmx_spatial=0 power=max power_mask=0x1f mem_engine=auto mem_cache=auto mem_workers=8 udma=1 pmu=1
+scenario                       threads        count      host_ms     dsp_cycles      ops/cycle        score           checksum
+  validation hmx-int8-ub-wdeep-full-x256: PASS cases=12 all-elements MAC=2 shape=64x32x64 precision=A8W8
+  hmx-detail dsp_ms=874.654 dsp_ms_range=874.653..874.654 samples=9 verified=1 timing_valid=1
+  host-throughput 80420.273 GIOPS; score below uses DSP time, MAC=2
+hmx-int8-ub-wdeep-full-x256          1      1048576      875.012     1847269096      38093.391  80453.24 GIOPS  0x34380250152b6325
